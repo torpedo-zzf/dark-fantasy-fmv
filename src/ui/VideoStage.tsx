@@ -1,0 +1,253 @@
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { FastForward, Film, Lock, Play } from 'lucide-react';
+import type { VideoNode } from '../core/types';
+import { assetPreloader } from '../core/AssetPreloader';
+import { resolveAssetUrl } from '../scene/gltfLoader';
+
+interface VideoStageProps {
+  nodeId: string;
+  node: VideoNode;
+  sanity: number;
+  inventory: string[];
+  onProgress: (progress01: number) => void;
+  onEnded: (lastFrameDataUrl?: string | null) => void;
+  onSelectChoice: (choiceId: string) => void;
+}
+
+export const VideoStage: React.FC<VideoStageProps> = ({
+  nodeId,
+  node,
+  sanity,
+  inventory,
+  onProgress,
+  onEnded,
+  onSelectChoice,
+}) => {
+  const videoRef = useRef<HTMLVideoElement | null>(null);
+  const [videoError, setVideoError] = useState(false);
+  const [progress, setProgress] = useState(0);
+  const [showChoices, setShowChoices] = useState(false);
+  const [needsManualPlay, setNeedsManualPlay] = useState(false);
+
+  const resolvedSrc = resolveAssetUrl(
+    assetPreloader.getPreloadedVideoUrl(node.videoSrc)
+  );
+
+  // Reset state whenever node changes
+  useEffect(() => {
+    setVideoError(false);
+    setProgress(0);
+    setShowChoices(false);
+    setNeedsManualPlay(false);
+  }, [nodeId]);
+
+  const captureCurrentFrame = useCallback((): string | null => {
+    const video = videoRef.current;
+    if (!video || video.readyState < 2 || video.videoWidth === 0) return null;
+    try {
+      const canvas = document.createElement('canvas');
+      canvas.width = video.videoWidth;
+      canvas.height = video.videoHeight;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) return null;
+      ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+      return canvas.toDataURL('image/jpeg', 0.92);
+    } catch {
+      return null;
+    }
+  }, []);
+
+  const handleFinish = useCallback(() => {
+    if (node.choices && node.choices.length > 0) {
+      setShowChoices(true);
+      return;
+    }
+    const frame = captureCurrentFrame();
+    onEnded(frame);
+  }, [captureCurrentFrame, node.choices, onEnded]);
+
+  // Autoplay attempt for real video
+  useEffect(() => {
+    if (videoError) return;
+    const video = videoRef.current;
+    if (!video) return;
+
+    video.currentTime = 0;
+    const playPromise = video.play();
+    if (playPromise) {
+      playPromise.catch(() => {
+        setNeedsManualPlay(true);
+      });
+    }
+  }, [nodeId, resolvedSrc, videoError]);
+
+  // Simulated cinema reel fallback when `.mp4` hasn't been placed in `public/videos/` yet
+  useEffect(() => {
+    if (!videoError || showChoices) return;
+
+    const totalMs = 5500;
+    const start = performance.now();
+    let rafId = 0;
+
+    const tick = (now: number) => {
+      const p = Math.min((now - start) / totalMs, 1);
+      setProgress(p);
+      onProgress(p);
+      if (p < 1) {
+        rafId = requestAnimationFrame(tick);
+      } else if (node.choices && node.choices.length > 0) {
+        setShowChoices(true);
+      }
+    };
+
+    rafId = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(rafId);
+  }, [videoError, showChoices, node.choices, onProgress]);
+
+  const handleTimeUpdate = () => {
+    const video = videoRef.current;
+    if (!video || !video.duration || Number.isNaN(video.duration)) return;
+    const p = video.currentTime / video.duration;
+    setProgress(p);
+    onProgress(p);
+  };
+
+  return (
+    <div className="df-video-stage">
+      {!videoError ? (
+        <video
+          ref={videoRef}
+          src={resolvedSrc}
+          className="df-video-element"
+          playsInline
+          crossOrigin="anonymous"
+          onTimeUpdate={handleTimeUpdate}
+          onEnded={handleFinish}
+          onError={() => setVideoError(true)}
+        />
+      ) : (
+        <div className="df-video-placeholder">
+          <div className="df-placeholder-mist" />
+          <div className="df-placeholder-card">
+            <div className="df-placeholder-badge">
+              <Film size={15} />
+              <span>CINEMATIC REEL PLACEHOLDER</span>
+            </div>
+            <h2 className="df-placeholder-title">{node.title}</h2>
+            {node.subtitle && (
+              <p className="df-placeholder-subtitle">{node.subtitle}</p>
+            )}
+            <p className="df-placeholder-path">
+              待放入预渲染视频：<code>public{node.videoSrc}</code>
+            </p>
+            <div className="df-progress-track">
+              <div
+                className="df-progress-fill"
+                style={{ width: `${Math.round(progress * 100)}%` }}
+              />
+            </div>
+            <div className="df-placeholder-meta">
+              <span>
+                {progress >= 0.6
+                  ? '✦ 已触发 60% 后台静默预加载'
+                  : '正在模拟播片进度...'}
+              </span>
+              <span>{Math.round(progress * 100)}%</span>
+            </div>
+            {!showChoices && (
+              <button
+                type="button"
+                className="df-brass-btn"
+                onClick={handleFinish}
+              >
+                <FastForward size={15} />
+                <span>
+                  {node.choices && node.choices.length > 0
+                    ? '进入命运抉择'
+                    : '触发 GLSL 尾帧溶解 → 进入下一幕'}
+                </span>
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* Manual play fallback if browser blocks autoplay with audio */}
+      {!videoError && needsManualPlay && (
+        <div className="df-autoplay-gate">
+          <button
+            type="button"
+            className="df-brass-btn"
+            onClick={() => {
+              videoRef.current?.play();
+              setNeedsManualPlay(false);
+            }}
+          >
+            <Play size={16} />
+            <span>开启有声影游播片</span>
+          </button>
+        </div>
+      )}
+
+      {/* Subtle cinema letterbox & skip control when real video is playing */}
+      {!videoError && !showChoices && (
+        <div className="df-video-controls">
+          <div className="df-video-caption">
+            <span className="df-kicker">FMV SEQUENCE</span>
+            <strong>{node.title}</strong>
+          </div>
+          <button
+            type="button"
+            className="df-ghost-btn"
+            onClick={handleFinish}
+          >
+            <FastForward size={14} />
+            <span>跳过并溶解转场</span>
+          </button>
+        </div>
+      )}
+
+      {/* Branching Choices Overlay */}
+      {showChoices && node.choices && node.choices.length > 0 && (
+        <div className="df-choices-overlay">
+          <div className="df-choices-panel">
+            <span className="df-kicker">FATE BRANCH · 命运抉择</span>
+            <h3>{node.title}</h3>
+            <div className="df-choices-list">
+              {node.choices.map((choice) => {
+                const missingItem = Boolean(
+                  choice.requiredItem && !inventory.includes(choice.requiredItem)
+                );
+                const lowSanity = Boolean(
+                  choice.minSanity !== undefined && sanity < choice.minSanity
+                );
+                const disabled = missingItem || lowSanity;
+                return (
+                  <button
+                    key={choice.id}
+                    type="button"
+                    disabled={disabled}
+                    className={`df-choice-btn ${disabled ? 'is-disabled' : ''}`}
+                    onClick={() => onSelectChoice(choice.id)}
+                  >
+                    <span className="df-choice-text">{choice.label}</span>
+                    {missingItem && (
+                      <span className="df-choice-req">
+                        <Lock size={12} /> 需圣物: {choice.requiredItem}
+                      </span>
+                    )}
+                    {lowSanity && (
+                      <span className="df-choice-req">
+                        <Lock size={12} /> 需理智 ≥ {choice.minSanity}
+                      </span>
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+};

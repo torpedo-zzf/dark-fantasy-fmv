@@ -1,0 +1,271 @@
+import { create } from 'zustand';
+import storyGraph from '../data/storyGraph.json';
+import { assetPreloader } from './AssetPreloader';
+import type { EnginePhase, InventoryItem, SaveState, StoryGraph, StoryNode } from './types';
+
+const SAVE_KEY = 'dark_fantasy_fmv_save_v1';
+const MAX_SANITY = 100;
+// JSON imports widen node types and three-coordinate positions to strings and arrays.
+const graph = storyGraph as unknown as StoryGraph;
+
+interface StoryStore {
+  graph: StoryGraph;
+  currentNodeId: string;
+  phase: EnginePhase;
+  visitedNodes: string[];
+  inventory: string[];
+  sanity: number;
+  maxSanity: number;
+  flags: Record<string, boolean>;
+  inspectingItemId: string | null;
+  lastVideoFrameDataUrl: string | null;
+  hasSave: boolean;
+  notification: string | null;
+  preloadedAt60ForNode: string | null;
+  startNewGame(): void;
+  loadGame(): boolean;
+  saveGame(): void;
+  resetSave(): void;
+  getCurrentNode(): StoryNode | undefined;
+  getItemInfo(itemId: string): InventoryItem | undefined;
+  goToNode(nodeId: string, opts?: { captureFrame?: string | null; useDissolve?: boolean }): void;
+  onVideoProgress(progress01: number): void;
+  onVideoEnded(lastFrameDataUrl?: string | null): void;
+  selectVideoChoice(choiceId: string): void;
+  completeTransition(): void;
+  interactHotspot(hotspotId: string): void;
+  openInspect(itemId: string): void;
+  closeInspect(): void;
+  adjustSanity(delta: number): void;
+  clearNotification(): void;
+}
+
+const resetSceneState = {
+  inspectingItemId: null,
+  lastVideoFrameDataUrl: null,
+  preloadedAt60ForNode: null,
+};
+
+function newProgress(currentNodeId: string) {
+  return {
+    currentNodeId,
+    visitedNodes: [] as string[],
+    inventory: [] as string[],
+    sanity: MAX_SANITY,
+    maxSanity: MAX_SANITY,
+    flags: {} as Record<string, boolean>,
+  };
+}
+
+function getNode(graph: StoryGraph, nodeId: string): StoryNode | undefined {
+  return Object.hasOwn(graph.nodes, nodeId) ? graph.nodes[nodeId] : undefined;
+}
+
+function clampSanity(sanity: number, maxSanity: number): number {
+  return Math.min(maxSanity, Math.max(0, sanity));
+}
+
+function readSave(graph: StoryGraph): SaveState | null {
+  try {
+    const raw = globalThis.localStorage?.getItem(SAVE_KEY);
+    if (!raw) return null;
+    const save: Partial<SaveState> | null = JSON.parse(raw);
+    if (
+      !save || typeof save.currentNodeId !== 'string' || !getNode(graph, save.currentNodeId) ||
+      !Array.isArray(save.visitedNodes) || !save.visitedNodes.every((id) => typeof id === 'string') ||
+      !Array.isArray(save.inventory) || !save.inventory.every((id) => typeof id === 'string') ||
+      typeof save.sanity !== 'number' || !Number.isFinite(save.sanity) ||
+      typeof save.maxSanity !== 'number' || !Number.isFinite(save.maxSanity) || save.maxSanity <= 0 ||
+      !save.flags || typeof save.flags !== 'object' || Array.isArray(save.flags) ||
+      !Object.values(save.flags).every((flag) => typeof flag === 'boolean') ||
+      typeof save.timestamp !== 'number' || !Number.isFinite(save.timestamp)
+    ) return null;
+    return save as SaveState;
+  } catch {
+    return null;
+  }
+}
+
+export const useStoryStore = create<StoryStore>((set, get) => ({
+  graph,
+  ...newProgress(graph.initialNode),
+  ...resetSceneState,
+  phase: 'title',
+  hasSave: readSave(graph) !== null,
+  notification: null,
+
+  startNewGame() {
+    const { graph, saveGame } = get();
+    const node = getNode(graph, graph.initialNode);
+    if (!node) return;
+    assetPreloader.releaseUnusedAssets(graph.initialNode, node.preloadNext);
+    set({
+      ...newProgress(graph.initialNode),
+      ...resetSceneState,
+      phase: node.type,
+      visitedNodes: [graph.initialNode],
+      notification: null,
+    });
+    saveGame();
+  },
+
+  loadGame() {
+    const { graph } = get();
+    const save = readSave(graph);
+    const node = save && getNode(graph, save.currentNodeId);
+    if (!save || !node) {
+      set({ hasSave: false });
+      return false;
+    }
+    const { currentNodeId, visitedNodes, inventory, sanity, flags } = save;
+    const maxSanity = Math.min(save.maxSanity, MAX_SANITY);
+    assetPreloader.releaseUnusedAssets(currentNodeId, node.preloadNext);
+    set({
+      ...resetSceneState,
+      currentNodeId,
+      visitedNodes,
+      inventory,
+      sanity: clampSanity(sanity, maxSanity),
+      maxSanity,
+      flags,
+      phase: node.type,
+      hasSave: true,
+      notification: null,
+    });
+    return true;
+  },
+
+  saveGame() {
+    const { currentNodeId, visitedNodes, inventory, sanity, maxSanity, flags } = get();
+    const save: SaveState = {
+      currentNodeId, visitedNodes, inventory, sanity, maxSanity, flags, timestamp: Date.now(),
+    };
+    try {
+      const storage = globalThis.localStorage;
+      if (!storage) return;
+      storage.setItem(SAVE_KEY, JSON.stringify(save));
+    } catch {
+      return;
+    }
+    set({ hasSave: true });
+  },
+
+  resetSave() {
+    try {
+      globalThis.localStorage?.removeItem(SAVE_KEY);
+    } catch {
+      // The session remains playable when browser storage is unavailable.
+    }
+    set({ hasSave: false });
+  },
+
+  getCurrentNode() {
+    const { graph, currentNodeId } = get();
+    return getNode(graph, currentNodeId);
+  },
+
+  getItemInfo(itemId) {
+    const { items } = get().graph;
+    return items && Object.hasOwn(items, itemId) ? items[itemId] : undefined;
+  },
+
+  goToNode(nodeId, opts) {
+    const { graph, visitedNodes, sanity, maxSanity, saveGame } = get();
+    const node = getNode(graph, nodeId);
+    if (!node) return;
+    assetPreloader.releaseUnusedAssets(nodeId, node.preloadNext);
+    set({
+      ...resetSceneState,
+      currentNodeId: nodeId,
+      visitedNodes: visitedNodes.includes(nodeId) ? visitedNodes : [...visitedNodes, nodeId],
+      sanity: clampSanity(sanity + (node.type === 'video' ? node.sanityDelta ?? 0 : 0), maxSanity),
+      phase: opts?.useDissolve && node.type === 'explore_3d' ? 'transition' : node.type,
+      lastVideoFrameDataUrl: opts?.captureFrame ?? null,
+    });
+    saveGame();
+  },
+
+  onVideoProgress(progress01) {
+    const { graph, phase, currentNodeId, preloadedAt60ForNode } = get();
+    if (phase !== 'video' || !Number.isFinite(progress01) || progress01 < 0.6 ||
+      preloadedAt60ForNode === currentNodeId) return;
+    void assetPreloader.preloadForNode(currentNodeId, graph);
+    set({ preloadedAt60ForNode: currentNodeId });
+  },
+
+  onVideoEnded(lastFrameDataUrl) {
+    const { phase, getCurrentNode, goToNode } = get();
+    const node = getCurrentNode();
+    if (phase !== 'video' || node?.type !== 'video') return;
+    const captureFrame = lastFrameDataUrl ?? null;
+    if (node.nextNode) {
+      goToNode(node.nextNode, { captureFrame, useDissolve: true });
+    } else {
+      set({ phase: node.choices?.length ? 'video' : 'ending', lastVideoFrameDataUrl: captureFrame });
+    }
+  },
+
+  selectVideoChoice(choiceId) {
+    const { phase, graph, inventory, sanity, maxSanity, lastVideoFrameDataUrl, getCurrentNode, goToNode } = get();
+    const node = getCurrentNode();
+    if (phase !== 'video' || node?.type !== 'video') return;
+    const choice = node.choices?.find(({ id }) => id === choiceId);
+    if (!choice) return;
+    const nextNode = getNode(graph, choice.nextNode);
+    if (!nextNode || (choice.requiredItem && !inventory.includes(choice.requiredItem)) ||
+      (choice.minSanity !== undefined && sanity < choice.minSanity)) return;
+    if (choice.sanityDelta !== undefined) {
+      set({ sanity: clampSanity(sanity + choice.sanityDelta, maxSanity) });
+    }
+    goToNode(choice.nextNode, { captureFrame: lastVideoFrameDataUrl, useDissolve: nextNode.type === 'explore_3d' });
+  },
+
+  completeTransition() {
+    if (get().phase === 'transition') set({ phase: 'explore_3d' });
+  },
+
+  interactHotspot(hotspotId) {
+    const { graph, phase, inventory, sanity, maxSanity, getCurrentNode, getItemInfo, goToNode, saveGame } = get();
+    const node = getCurrentNode();
+    if (phase !== 'explore_3d' || node?.type !== 'explore_3d') return;
+    const hotspot = node.hotspots.find(({ id }) => id === hotspotId);
+    if (!hotspot) return;
+    const { requiredItem, grantItem, sanityDelta, nextNode } = hotspot;
+    if (requiredItem && !inventory.includes(requiredItem)) {
+      set({ notification: `需要 ${getItemInfo(requiredItem)?.name ?? requiredItem}` });
+      return;
+    }
+    if (nextNode && !getNode(graph, nextNode)) return;
+
+    const acquired = grantItem && !inventory.includes(grantItem) ? grantItem : undefined;
+    set({
+      sanity: clampSanity(sanity + (sanityDelta ?? 0), maxSanity),
+      ...(acquired && {
+        inventory: [...inventory, acquired],
+        notification: `获得 ${getItemInfo(acquired)?.name ?? acquired}`,
+      }),
+      ...(!nextNode && grantItem && { inspectingItemId: grantItem }),
+    });
+    if (nextNode) goToNode(nextNode);
+    else saveGame();
+  },
+
+  openInspect(itemId) {
+    set({ inspectingItemId: itemId });
+  },
+
+  closeInspect() {
+    set({ inspectingItemId: null });
+  },
+
+  adjustSanity(delta) {
+    const { phase, sanity, maxSanity, saveGame } = get();
+    if (!Number.isFinite(delta)) return;
+    set({ sanity: clampSanity(sanity + delta, maxSanity) });
+    if (phase !== 'title') saveGame();
+  },
+
+  clearNotification() {
+    set({ notification: null });
+  },
+}));

@@ -1,0 +1,17 @@
+# Dependencies & Build Output
+node_modules/
+dist/
+.vite/
+
+# Secrets & Local Environment
+.env
+.env.local
+.env.*.local
+
+# Raw uncompressed source media (processed web assets live in public/)
+assets_raw/
+
+# OS & Logs
+.DS_Store
+*.log
+npm-debug.log*

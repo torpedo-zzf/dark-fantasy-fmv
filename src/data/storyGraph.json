@@ -1,0 +1,109 @@
+{
+  "initialNode": "node_01_intro_video",
+  "items": {
+    "rune_sword": {
+      "id": "rune_sword",
+      "name": "符文断剑",
+      "description": "断口泛着冷光，剑身的刻痕一路延伸到握柄。",
+      "modelSrc": "/models/tripo_cursed_sword.glb",
+      "lore": "守夜人曾将断剑嵌入祭坛，用来封住通往地底的门。"
+    },
+    "ash_medallion": {
+      "id": "ash_medallion",
+      "name": "灰烬徽章",
+      "description": "一枚沾满香灰的青铜徽章，背面的凹槽与暗门上的印记吻合。",
+      "modelSrc": "/models/ash_medallion.glb",
+      "lore": "曾有人靠它穿过暗门，引来圣堂深处的守夜人。"
+    }
+  },
+  "nodes": {
+    "node_01_intro_video": {
+      "type": "video",
+      "title": "沉没圣堂的守夜人",
+      "videoSrc": "/videos/muse_intro_sanctuary.mp4",
+      "preloadNext": [
+        "node_02_altar_explore"
+      ],
+      "nextNode": "node_02_altar_explore"
+    },
+    "node_02_altar_explore": {
+      "type": "explore_3d",
+      "title": "调查破败祭坛",
+      "modelSrc": "/models/tripo_cursed_sword.glb",
+      "cameraPreset": {
+        "position": [
+          0,
+          1.6,
+          3.2
+        ],
+        "target": [
+          0,
+          1.0,
+          0
+        ],
+        "fov": 35
+      },
+      "hotspots": [
+        {
+          "id": "hs_broken_sword",
+          "label": "拔出祭坛上的符文断剑",
+          "position": [
+            0.1,
+            1.1,
+            0.0
+          ],
+          "grantItem": "rune_sword",
+          "nextNode": "node_03_secret_door_video"
+        },
+        {
+          "id": "hs_ash_medallion",
+          "label": "翻检香灰中的徽章",
+          "description": "香灰下露出一角刻有纹路的青铜。",
+          "position": [
+            -0.55,
+            0.95,
+            0.15
+          ],
+          "grantItem": "ash_medallion",
+          "sanityDelta": -10,
+          "inspectModelSrc": "/models/ash_medallion.glb"
+        }
+      ],
+      "preloadNext": [
+        "node_03_secret_door_video"
+      ]
+    },
+    "node_03_secret_door_video": {
+      "type": "video",
+      "title": "暗门苏醒",
+      "videoSrc": "/videos/secret_door_awakening.mp4",
+      "preloadNext": [
+        "node_04_below_ending",
+        "node_05_retreat_ending"
+      ],
+      "choices": [
+        {
+          "id": "use_ash_medallion",
+          "label": "把灰烬徽章嵌入暗门",
+          "nextNode": "node_04_below_ending",
+          "requiredItem": "ash_medallion"
+        },
+        {
+          "id": "retreat_from_door",
+          "label": "带着断剑撤出圣堂",
+          "nextNode": "node_05_retreat_ending"
+        }
+      ]
+    },
+    "node_04_below_ending": {
+      "type": "video",
+      "title": "结局 · 地底余火",
+      "videoSrc": "/videos/below_ending.mp4"
+    },
+    "node_05_retreat_ending": {
+      "type": "video",
+      "title": "结局 · 带走断剑的人",
+      "videoSrc": "/videos/retreat_ending.mp4"
+    }
+  }
+}
