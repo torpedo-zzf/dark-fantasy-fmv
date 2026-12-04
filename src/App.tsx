@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import { useStoryStore } from './core/StoryEngine';
 import { sanctuaryAudio } from './scene/ambientAudio';
 import { DarkFantasyStage } from './scene/DarkFantasyStage';
@@ -6,8 +6,11 @@ import { DissolveOverlay } from './scene/DissolveOverlay';
 import { ItemInspector3D } from './scene/ItemInspector3D';
 import { DarkFantasyHUD } from './ui/DarkFantasyHUD';
 import { EndingScreen } from './ui/EndingScreen';
+import { InteractiveVideoStage } from './ui/InteractiveVideoStage';
+import { MissionCompleteBanner } from './ui/MissionCompleteBanner';
 import { TitleScreen } from './ui/TitleScreen';
 import { VideoStage } from './ui/VideoStage';
+import { WardrobeDrawer } from './ui/WardrobeDrawer';
 
 export default function App() {
   const {
@@ -17,6 +20,12 @@ export default function App() {
     inventory,
     sanity,
     maxSanity,
+    wantedLevel,
+    currency,
+    activeMission,
+    missionBanner,
+    activeOutfitId,
+    wardrobeOpen,
     inspectingItemId,
     lastVideoFrameDataUrl,
     hasSave,
@@ -31,6 +40,10 @@ export default function App() {
     selectVideoChoice,
     completeTransition,
     interactHotspot,
+    interactVideoHotspot,
+    selectOutfit,
+    toggleWardrobe,
+    dismissMissionBanner,
     openInspect,
     closeInspect,
     clearNotification,
@@ -38,9 +51,13 @@ export default function App() {
 
   const [audioMuted, setAudioMuted] = useState(false);
 
-  // Sync procedural sanctuary ambient drone: active in 3D exploration/transition, paused during video playback
+  // Sync procedural sanctuary ambient drone: active in 3D/interactive-hub, muted during cutscene video
   useEffect(() => {
-    if (phase === 'explore_3d' || phase === 'transition') {
+    if (
+      phase === 'explore_3d' ||
+      phase === 'transition' ||
+      phase === 'interactive_video'
+    ) {
       sanctuaryAudio.start();
       sanctuaryAudio.setMuted(audioMuted);
     } else {
@@ -57,6 +74,34 @@ export default function App() {
         description: '一件散发着微弱灰烬气息的古老圣物。',
       }
     : null;
+
+  const outfits =
+    currentNode?.type === 'interactive_video' ? currentNode.outfits ?? [] : [];
+
+  const handleWardrobeGamepad = useCallback(
+    (action: 'up' | 'down' | 'confirm' | 'back') => {
+      if (action === 'back') {
+        toggleWardrobe(false);
+        return;
+      }
+      if (outfits.length === 0) return;
+      const curIdx = Math.max(
+        0,
+        outfits.findIndex((o) => o.id === activeOutfitId)
+      );
+      if (action === 'up') {
+        const next = outfits[(curIdx - 1 + outfits.length) % outfits.length];
+        if (next) selectOutfit(next.id);
+      } else if (action === 'down') {
+        const next = outfits[(curIdx + 1) % outfits.length];
+        if (next) selectOutfit(next.id);
+      } else if (action === 'confirm') {
+        sanctuaryAudio.playRelicChime();
+        toggleWardrobe(false);
+      }
+    },
+    [outfits, activeOutfitId, selectOutfit, toggleWardrobe]
+  );
 
   if (phase === 'title') {
     return (
@@ -90,7 +135,25 @@ export default function App() {
 
   return (
     <main className="df-root">
-      {/* Live 3D Exploration Stage (mounted beneath DissolveOverlay during transition) */}
+      {/* Route B: Double-Buffered Interactive Video Stage with 16:9-locked Spatial Hotspots */}
+      {currentNode.type === 'interactive_video' &&
+        phase === 'interactive_video' && (
+          <InteractiveVideoStage
+            nodeId={currentNodeId}
+            node={currentNode}
+            activeOutfitId={activeOutfitId}
+            inventory={inventory}
+            wardrobeOpen={wardrobeOpen}
+            onProgress={onVideoProgress}
+            onInteractHotspot={(id) => {
+              sanctuaryAudio.playRelicChime();
+              interactVideoHotspot(id);
+            }}
+            onGamepadNav={handleWardrobeGamepad}
+          />
+        )}
+
+      {/* Optional 3D Close-Up Inspection Stage */}
       {show3DStage && (
         <DarkFantasyStage
           nodeId={currentNodeId}
@@ -101,7 +164,7 @@ export default function App() {
         />
       )}
 
-      {/* Pre-rendered FMV Video Stage */}
+      {/* Pre-rendered FMV Cutscene Stage */}
       {currentNode.type === 'video' && phase === 'video' && (
         <VideoStage
           nodeId={currentNodeId}
@@ -122,16 +185,43 @@ export default function App() {
         />
       )}
 
-      {/* Etched Parchment & Brass Dark-Fantasy HUD */}
+      {/* GTA-style Translucent Wardrobe Drawer */}
+      {wardrobeOpen && outfits.length > 0 && (
+        <WardrobeDrawer
+          outfits={outfits}
+          activeOutfitId={activeOutfitId}
+          onSelectOutfit={(id) => {
+            sanctuaryAudio.playRelicChime();
+            selectOutfit(id);
+          }}
+          onClose={() => toggleWardrobe(false)}
+        />
+      )}
+
+      {/* Cinematic Gold "任务完成" Banner */}
+      {missionBanner && (
+        <MissionCompleteBanner
+          title={missionBanner}
+          onDismiss={dismissMissionBanner}
+        />
+      )}
+
+      {/* 3A Game HUD (Mission Card + Currency/Stars + Radar Minimap + Reliquary) */}
       <DarkFantasyHUD
         title={currentNode.title}
         phase={phase}
         sanity={sanity}
         maxSanity={maxSanity}
+        wantedLevel={wantedLevel}
+        currency={currency}
+        activeMission={activeMission}
+        hasWardrobe={outfits.length > 0}
+        wardrobeOpen={wardrobeOpen}
         inventory={inventory}
         getItemInfo={getItemInfo}
         notification={notification}
         onInspectItem={openInspect}
+        onToggleWardrobe={() => toggleWardrobe()}
         onSave={saveGame}
         onRestart={startNewGame}
         onClearNotification={clearNotification}
