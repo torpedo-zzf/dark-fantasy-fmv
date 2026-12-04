@@ -35,6 +35,12 @@ export interface VideoChoice {
   sanityDelta?: number;
 }
 
+export interface SubtitleCue {
+  start: number;
+  end: number;
+  text: string;
+}
+
 export interface VideoNode {
   type: 'video';
   title: string;
@@ -42,6 +48,7 @@ export interface VideoNode {
   missionTitle?: string;
   missionObjective?: string;
   videoSrc: string;
+  subtitles?: SubtitleCue[];
   sanityDelta?: number;
   wantedDelta?: number;
   currencyDelta?: number;

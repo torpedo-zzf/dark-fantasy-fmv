@@ -30,7 +30,6 @@ FRAMES = ROOT / "assets_raw/comfy_frames"
 RAW = ROOT / "assets_raw/muse_videos"
 PUBLIC = ROOT / "public/videos"
 DEFAULT_API = "https://metaso.cn/api/minimax/v2"
-DURATION = 5
 RESOLUTION = "2K"  # MiniMax-H3 supports 768P and 2K generation.
 LOOP_FADE = 0.5
 POLL_INTERVAL = 15
@@ -40,9 +39,18 @@ POLL_TIMEOUT = 45 * 60
 @dataclass(frozen=True)
 class Clip:
     filename: str
-    frame: str
+    first_frame: str | None
     prompt: str
     loop: bool = True
+    last_frame: str | None = None
+    duration: int = 5
+
+    def anchors(self):
+        if self.first_frame:
+            yield "first_frame", self.first_frame
+        last_frame = self.first_frame if self.loop else self.last_frame
+        if last_frame:
+            yield "last_frame", last_frame
 
 
 CLIPS = (
@@ -68,13 +76,35 @@ CLIPS = (
         "subtle draft gently stirs the Nightwatch woman's dark bob hair, fur-trimmed collar, and weathered leather "
         "travel mantle as she breathes calmly, faint glowing embers drift off the runed greatsword on the right altar.",
     ),
+)
+
+HUB_FRAME = "kf_01_sanctuary_hub_cloak.png"
+CINEMATIC_CLIPS = (
     Clip(
-        "secret_door_awakening.mp4", "kf_04_secret_door_awakening.png",
-        "Dramatic 3A dark-fantasy game cutscene: the Nightwatch woman strains and wrenches the blazing amber-runed "
-        "broken greatsword upward out of the cracked stone altar, sparks and ash bursting into the rain-filled air; "
-        "behind her, the colossal carved Gothic basalt secret door groans and splits wider open with blinding golden "
-        "ember light and billowing mist, intense cinematic rim lighting, thunderous ancient stone rumble and metallic resonance.",
-        loop=False,
+        "intro_opening_cutscene.mp4", None,
+        "Single continuous unbroken Steadicam tracking shot, NO cuts, NO scene jumps. Inside a rain-slicked "
+        "sunken Gothic basalt cathedral at twilight: starting slightly further back in the misty nave, the camera "
+        "glides smoothly forward and arcs seamlessly around the East Asian female Nightwatch keeper in her "
+        "weathered obsidian cloak as she strides through shallow reflective puddles holding her glowing warm "
+        "amber wrought-iron lantern. Rain falls through broken stained glass with blue-silver volumetric moonlight "
+        "shafts. She slows and comes to a calm halt facing front-right in the exact final frame composition, "
+        "gazing toward the single glowing amber-runed greatsword embedded in the carved stone altar on the right. "
+        "Rich cinematic audio: echoing cathedral rain, heavy boots splashing in shallow puddles, wet cloak "
+        "rustling, warm crackling lantern flame, deep ominous cathedral resonance. No text, no UI.",
+        loop=False, last_frame=HUB_FRAME, duration=10,
+    ),
+    Clip(
+        "secret_door_awakening.mp4", HUB_FRAME,
+        "Single continuous unbroken dynamic camera shot, NO cuts, strictly ONLY ONE greatsword exists in the "
+        "entire scene (never duplicate or spawn a second blade). Starting from the exact first frame, the "
+        "Nightwatch woman sets down or lowers her lantern, turns decisively toward the carved stone altar on the "
+        "right, steps close, grips the exact hilt of the single upright glowing amber-runed greatsword with both "
+        "gloved hands, and wrenches that same single blade violently upward out of the cracked stone altar. "
+        "Blinding ember sparks and ash explode into the rain as the colossal carved Gothic basalt secret door "
+        "behind the altar groans and splits open with intense golden light, landing smoothly in the exact last "
+        "frame composition. Rich cinematic audio: heavy footsteps on wet stone, stone cracking, resonant metallic "
+        "sword pull, roaring golden ember burst, thunderous ancient basalt door grinding open. No text, no UI.",
+        loop=False, last_frame="kf_04_secret_door_awakening.png", duration=10,
     ),
 )
 
@@ -190,18 +220,28 @@ class Metaso:
         with urlopen(request, timeout=60) as response:
             return json.load(response)
 
-    def submit(self, clip, image):
+    def submit(self, clip, anchors):
         content = [{"type": "text", "text": clip.prompt}]
-        for role in ("first_frame", "last_frame") if clip.loop else ("first_frame",):
-            content.append({"type": "image_url", "image_url": {"url": image}, "role": role})
-        result = self.request("/video_generation", {
-            "model": self.model, "content": content, "resolution": RESOLUTION,
-            "duration": DURATION, "ratio": "adaptive", "fast_mode": False,
-        })
-        task_id = result.get("task", {}).get("id") or result.get("task_id")
-        if not task_id:
-            raise RuntimeError(f"Metaso submission returned no task ID: {result}")
-        return str(task_id)
+        for role, url in anchors:
+            content.append({"type": "image_url", "image_url": {"url": url}, "role": role})
+        for duration in range(clip.duration, 4, -1):
+            try:
+                result = self.request("/video_generation", {
+                    "model": self.model, "content": content, "resolution": RESOLUTION,
+                    "duration": duration, "ratio": "adaptive", "fast_mode": False,
+                })
+            except HTTPError as error:
+                if error.code not in (400, 422):
+                    raise
+                detail = http_error(error)
+            else:
+                task_id = result.get("task", {}).get("id") or result.get("task_id")
+                if task_id:
+                    return str(task_id), duration
+                detail = f"Metaso submission returned no task ID: {result}"
+            if duration == 5 or not re.search(r"duration|时长", detail, re.IGNORECASE):
+                raise RuntimeError(detail)
+            print(f"{clip.filename}: {RESOLUTION} rejected {duration}s, trying {duration - 1}s", flush=True)
 
     def wait(self, filename, task_id):
         deadline = time.monotonic() + POLL_TIMEOUT
@@ -225,7 +265,7 @@ class Metaso:
                     url = task.get("content", {}).get("url")
                     if not url:
                         raise RuntimeError(f"Metaso returned an empty video URL: {task}")
-                    return https_url(url)
+                    return https_url(url), task.get("duration")
                 if status not in ("queued", "pending", "preparing", "processing", "running", "submitted"):
                     raise RuntimeError(f"Metaso task {task_id}: {result}")
             time.sleep(POLL_INTERVAL)
@@ -238,15 +278,20 @@ def probe(path):
     ]))
 
 
-def transcode(clip, source, target):
+def transcode(clip, source, target, expected_duration):
     fit = (
         "scale=1920:1080:force_original_aspect_ratio=decrease:force_divisible_by=2:flags=lanczos,"
         "pad=1920:1080:(ow-iw)/2:(oh-ih)/2,setsar=1"
     )
     video_args = ["-map", "0:v:0", "-vf", fit]
+    audio_args = ["-map", "0:a:0"]
+    rate_args = []
+    streams = probe(source)["streams"]
+    video = next(stream for stream in streams if stream["codec_type"] == "video")
+    duration = float(video["duration"])
+    if abs(duration - expected_duration) > 0.25:
+        raise RuntimeError(f"Unexpected source video duration: {duration:.3f}s")
     if clip.loop:
-        video = next(stream for stream in probe(source)["streams"] if stream["codec_type"] == "video")
-        duration = float(video["duration"])
         fade_start = duration - LOOP_FADE - float(3 / Fraction(video["avg_frame_rate"]))
         # H3 can drift from the final reference. Hold the first frame for the last two frames.
         video_args = [
@@ -256,57 +301,77 @@ def transcode(clip, source, target):
             f"[body][anchor]xfade=transition=fade:duration={LOOP_FADE}:offset={fade_start:.6f}[loop]",
             "-map", "[loop]", "-t", str(duration),
         ]
+    else:
+        # H3 can add frames to a 2K render. Keep both anchors and retime the whole take.
+        output_rate = Fraction(int(video["nb_frames"])) / Fraction(str(expected_duration))
+        speed = Fraction(video["avg_frame_rate"]) / output_rate
+        video_args = [
+            "-map", "0:v:0", "-vf", f"{fit},setpts=PTS*({speed})",
+            "-r", str(output_rate), "-fps_mode", "cfr",
+        ]
+        audio = next(stream for stream in streams if stream["codec_type"] == "audio")
+        tempo = float(audio["duration"]) / expected_duration
+        audio_args += ["-af", f"atempo={tempo:.9f},apad=whole_dur={expected_duration}", "-t", str(expected_duration)]
+        rate_args = ["-maxrate", "3500k", "-bufsize", "2400k"]
     subprocess.run([
         "ffmpeg", "-hide_banner", "-loglevel", "error", "-nostdin", "-y", "-i", str(source),
-        *video_args, "-map", "0:a:0", "-c:v", "libx264", "-crf", "23", "-preset", "medium", "-pix_fmt", "yuv420p",
+        *video_args, *audio_args, "-c:v", "libx264", "-crf", "23", "-preset", "medium", *rate_args, "-pix_fmt", "yuv420p",
         "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", str(target),
     ], check=True)
 
 
-def verify(target):
+def verify(clip, target, expected_duration):
     result = probe(target)
     video = next(stream for stream in result["streams"] if stream["codec_type"] == "video")
     audio = next(stream for stream in result["streams"] if stream["codec_type"] == "audio")
     duration = float(result["format"]["duration"])
     if (video["width"], video["height"], video["codec_name"], audio["codec_name"]) != (1920, 1080, "h264", "aac"):
         raise RuntimeError("Web encode is not 1920x1080 H.264 with AAC audio")
-    # H3 can return a few additional frames at the requested duration.
-    if abs(duration - DURATION) > 0.25:
+    tolerance = 0.25 if clip.loop else 0.001
+    if abs(duration - expected_duration) > tolerance:
         raise RuntimeError(f"Unexpected duration: {duration:.3f}s")
     return f"{target.stat().st_size:,} bytes, 1920x1080 H.264 + AAC, {duration:.3f}s"
 
 
-def publish(clip, url):
+def publish(clip, url, duration):
     # Replace existing clips only after the staged encode passes ffprobe.
     with tempfile.TemporaryDirectory(dir=RAW) as raw_dir, tempfile.TemporaryDirectory(dir=PUBLIC) as web_dir:
         raw = Path(raw_dir) / clip.filename
         web = Path(web_dir) / clip.filename
         with urlopen(url, timeout=120) as response, raw.open("wb") as target:
             shutil.copyfileobj(response, target)
-        transcode(clip, raw, web)
-        description = verify(web)
+        transcode(clip, raw, web, duration)
+        description = verify(clip, web, duration)
         raw.replace(RAW / clip.filename)
         web.replace(PUBLIC / clip.filename)
         return description
 
 
 def run_clip(clip, task_id, oss, metaso):
+    duration = None
     if not task_id:
+        images = {}
+        anchors = []
         try:
-            image = oss.stage(FRAMES / clip.frame)
+            for role, frame in clip.anchors():
+                if frame not in images:
+                    images[frame] = oss.stage(FRAMES / frame)
+                anchors.append((role, images[frame]))
         except HTTPError as error:
             raise RuntimeError(f"OSS staging: {http_error(error)}") from None
-        task_id = metaso.submit(clip, image)
-        print(f"{clip.filename} submitted: {task_id}", flush=True)
-    video_url = metaso.wait(clip.filename, task_id)
-    description = publish(clip, video_url)
+        task_id, duration = metaso.submit(clip, anchors)
+        print(f"{clip.filename} submitted: {task_id} ({duration}s)", flush=True)
+    video_url, reported_duration = metaso.wait(clip.filename, task_id)
+    description = publish(clip, video_url, duration or reported_duration or clip.duration)
     return task_id, description
 
 
 def main(config):
-    filenames = [clip.filename for clip in CLIPS]
+    all_clips = CLIPS + CINEMATIC_CLIPS
+    filenames = [clip.filename for clip in all_clips]
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--only", action="append", choices=filenames, help="Generate only the named output")
+    parser.add_argument("--cinematic-cutscenes", action="store_true", help="Generate the two cinematic cutscenes")
     parser.add_argument("--resume", action="append", metavar="OUTPUT=TASK_ID", help="Fetch an existing task without resubmitting")
     args = parser.parse_args()
     resume = {}
@@ -315,15 +380,18 @@ def main(config):
         if filename not in filenames or not re.fullmatch(r"[A-Za-z0-9_-]+", task_id):
             parser.error("--resume requires a known filename and task ID")
         resume[filename] = task_id
-    selected = set(args.only or []) | set(resume) or set(filenames)
-    clips = [clip for clip in CLIPS if clip.filename in selected]
+    selected = set(args.only or []) | set(resume)
+    if args.cinematic_cutscenes:
+        selected.update(clip.filename for clip in CINEMATIC_CLIPS)
+    clips = [clip for clip in all_clips if not selected or clip.filename in selected]
     new_clips = [clip for clip in clips if clip.filename not in resume]
     for tool in ("ffmpeg", "ffprobe"):
         if not shutil.which(tool):
             raise RuntimeError(f"Required tool: {tool}")
     for clip in new_clips:
-        if not (FRAMES / clip.frame).is_file():
-            raise FileNotFoundError(FRAMES / clip.frame)
+        for _, frame in clip.anchors():
+            if not (FRAMES / frame).is_file():
+                raise FileNotFoundError(FRAMES / frame)
 
     metaso = Metaso(config)
     oss = Oss(config) if new_clips else None

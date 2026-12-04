@@ -26,6 +26,7 @@ export const VideoStage: React.FC<VideoStageProps> = ({
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const [videoError, setVideoError] = useState(false);
   const [progress, setProgress] = useState(0);
+  const [currentTime, setCurrentTime] = useState(0);
   const [showChoices, setShowChoices] = useState(false);
   const [needsManualPlay, setNeedsManualPlay] = useState(false);
 
@@ -37,6 +38,7 @@ export const VideoStage: React.FC<VideoStageProps> = ({
   useEffect(() => {
     setVideoError(false);
     setProgress(0);
+    setCurrentTime(0);
     setShowChoices(false);
     setNeedsManualPlay(false);
   }, [nodeId]);
@@ -107,10 +109,15 @@ export const VideoStage: React.FC<VideoStageProps> = ({
   const handleTimeUpdate = () => {
     const video = videoRef.current;
     if (!video || !video.duration || Number.isNaN(video.duration)) return;
+    setCurrentTime(video.currentTime);
     const p = video.currentTime / video.duration;
     setProgress(p);
     onProgress(p);
   };
+
+  const activeSubtitle = node.subtitles?.find(
+    (cue) => currentTime >= cue.start && currentTime <= cue.end
+  );
 
   return (
     <div className="df-video-stage">
@@ -189,22 +196,33 @@ export const VideoStage: React.FC<VideoStageProps> = ({
         </div>
       )}
 
-      {/* Subtle cinema letterbox & skip control when real video is playing */}
+      {/* Pure Cinema Letterbox + Timed Subtitles + Discreet Skip when real video is playing */}
       {!videoError && !showChoices && (
-        <div className="df-video-controls">
-          <div className="df-video-caption">
-            <span className="df-kicker">FMV SEQUENCE</span>
-            <strong>{node.title}</strong>
+        <>
+          <div className="df-cinema-letterbox-top" aria-hidden="true" />
+          <div className="df-cinema-letterbox-bottom" aria-hidden="true" />
+
+          <div className="df-cinema-topbar">
+            <div className="df-video-caption">
+              <span className="df-kicker">CINEMATIC CUTSCENE</span>
+              <strong>{node.title}</strong>
+            </div>
+            <button
+              type="button"
+              className="df-ghost-btn"
+              onClick={handleFinish}
+            >
+              <FastForward size={14} />
+              <span>跳过</span>
+            </button>
           </div>
-          <button
-            type="button"
-            className="df-ghost-btn"
-            onClick={handleFinish}
-          >
-            <FastForward size={14} />
-            <span>跳过并溶解转场</span>
-          </button>
-        </div>
+
+          {activeSubtitle && (
+            <div className="df-cinema-subtitle" role="status">
+              {activeSubtitle.text}
+            </div>
+          )}
+        </>
       )}
 
       {/* Branching Choices Overlay */}

@@ -20,7 +20,24 @@
     "node_01_intro_video": {
       "type": "video",
       "title": "沉没圣堂的守夜人",
-      "videoSrc": "/videos/muse_intro_sanctuary.mp4",
+      "videoSrc": "/videos/intro_opening_cutscene.mp4",
+      "subtitles": [
+        {
+          "start": 0.4,
+          "end": 3.1,
+          "text": "暴雨吞没了旧圣堂的钟声……"
+        },
+        {
+          "start": 3.4,
+          "end": 6.5,
+          "text": "守夜人的提灯，是深渊里最后的火种。"
+        },
+        {
+          "start": 6.9,
+          "end": 9.8,
+          "text": "祭坛上的符文断剑，仍在低语。"
+        }
+      ],
       "preloadNext": [
         "node_02_sanctuary_hub"
       ],
@@ -157,6 +174,18 @@
       "type": "video",
       "title": "暗门苏醒",
       "videoSrc": "/videos/secret_door_awakening.mp4",
+      "subtitles": [
+        {
+          "start": 4.8,
+          "end": 6.7,
+          "text": "封印松动了——"
+        },
+        {
+          "start": 7.0,
+          "end": 9.8,
+          "text": "断剑离石，沉没之门终将苏醒。"
+        }
+      ],
       "preloadNext": [
         "node_04_below_ending",
         "node_05_retreat_ending"

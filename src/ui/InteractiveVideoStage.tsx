@@ -10,6 +10,7 @@ interface InteractiveVideoStageProps {
   activeOutfitId: string | null;
   inventory: string[];
   wardrobeOpen: boolean;
+  audioMuted: boolean;
   onProgress: (progress01: number) => void;
   onInteractHotspot: (hotspotId: string) => void;
   onGamepadNav?: (action: 'up' | 'down' | 'confirm' | 'back') => void;
@@ -27,6 +28,7 @@ export const InteractiveVideoStage: React.FC<InteractiveVideoStageProps> = ({
   activeOutfitId,
   inventory,
   wardrobeOpen,
+  audioMuted,
   onProgress,
   onInteractHotspot,
   onGamepadNav,
@@ -203,7 +205,7 @@ export const InteractiveVideoStage: React.FC<InteractiveVideoStageProps> = ({
           src={slotSrcs.A || undefined}
           className={`df-ivideo-slot ${activeSlot === 'A' ? 'is-active' : ''}`}
           autoPlay
-          muted
+          muted={audioMuted || activeSlot !== 'A'}
           loop={node.loop ?? true}
           playsInline
           onTimeUpdate={() => handleTimeUpdate('A')}
@@ -213,7 +215,7 @@ export const InteractiveVideoStage: React.FC<InteractiveVideoStageProps> = ({
           src={slotSrcs.B || undefined}
           className={`df-ivideo-slot ${activeSlot === 'B' ? 'is-active' : ''}`}
           autoPlay
-          muted
+          muted={audioMuted || activeSlot !== 'B'}
           loop={node.loop ?? true}
           playsInline
           onTimeUpdate={() => handleTimeUpdate('B')}

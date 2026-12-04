@@ -51,13 +51,9 @@ export default function App() {
 
   const [audioMuted, setAudioMuted] = useState(false);
 
-  // Sync procedural sanctuary ambient drone: active in 3D/interactive-hub, muted during cutscene video
+  // Sync procedural sanctuary ambient drone: active only in 3D exploration (interactive_video uses native H3 rain/fire audio)
   useEffect(() => {
-    if (
-      phase === 'explore_3d' ||
-      phase === 'transition' ||
-      phase === 'interactive_video'
-    ) {
+    if (phase === 'explore_3d' || phase === 'transition') {
       sanctuaryAudio.start();
       sanctuaryAudio.setMuted(audioMuted);
     } else {
@@ -144,6 +140,7 @@ export default function App() {
             activeOutfitId={activeOutfitId}
             inventory={inventory}
             wardrobeOpen={wardrobeOpen}
+            audioMuted={audioMuted}
             onProgress={onVideoProgress}
             onInteractHotspot={(id) => {
               sanctuaryAudio.playRelicChime();
@@ -206,28 +203,30 @@ export default function App() {
         />
       )}
 
-      {/* 3A Game HUD (Mission Card + Currency/Stars + Radar Minimap + Reliquary) */}
-      <DarkFantasyHUD
-        title={currentNode.title}
-        phase={phase}
-        sanity={sanity}
-        maxSanity={maxSanity}
-        wantedLevel={wantedLevel}
-        currency={currency}
-        activeMission={activeMission}
-        hasWardrobe={outfits.length > 0}
-        wardrobeOpen={wardrobeOpen}
-        inventory={inventory}
-        getItemInfo={getItemInfo}
-        notification={notification}
-        onInspectItem={openInspect}
-        onToggleWardrobe={() => toggleWardrobe()}
-        onSave={saveGame}
-        onRestart={startNewGame}
-        onClearNotification={clearNotification}
-        audioMuted={audioMuted}
-        onToggleAudio={() => setAudioMuted((prev) => !prev)}
-      />
+      {/* 3A Game HUD — auto-hidden during pure cinema cutscenes (`phase === 'video'`) */}
+      {phase !== 'video' && (
+        <DarkFantasyHUD
+          title={currentNode.title}
+          phase={phase}
+          sanity={sanity}
+          maxSanity={maxSanity}
+          wantedLevel={wantedLevel}
+          currency={currency}
+          activeMission={activeMission}
+          hasWardrobe={outfits.length > 0}
+          wardrobeOpen={wardrobeOpen}
+          inventory={inventory}
+          getItemInfo={getItemInfo}
+          notification={notification}
+          onInspectItem={openInspect}
+          onToggleWardrobe={() => toggleWardrobe()}
+          onSave={saveGame}
+          onRestart={startNewGame}
+          onClearNotification={clearNotification}
+          audioMuted={audioMuted}
+          onToggleAudio={() => setAudioMuted((prev) => !prev)}
+        />
+      )}
 
       {/* 360° 3D Reliquary Item Inspector */}
       {inspectedItem && (
