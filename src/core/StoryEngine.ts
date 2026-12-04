@@ -8,6 +8,11 @@ const SAVE_KEY = 'dark_fantasy_fmv_save_v1';
 const MAX_SANITY = 100;
 const DEFAULT_WANTED_LEVEL = 1;
 const DEFAULT_CURRENCY = 48_219;
+const LEGACY_OUTFIT_IDS = new Map([
+  ['night_cloak', 'outfit_01_cloak'],
+  ['ash_regalia', 'outfit_02_regalia'],
+  ['travel_cloak', 'outfit_03_mantle'],
+]);
 // JSON imports widen node types and three-coordinate positions to strings and arrays.
 const graph = storyGraph as unknown as StoryGraph;
 
@@ -183,9 +188,11 @@ export const useStoryStore = create<StoryStore>((set, get) => ({
     const defaultWantedLevel = node.type === 'interactive_video'
       ? node.wantedLevel ?? DEFAULT_WANTED_LEVEL
       : DEFAULT_WANTED_LEVEL;
-    const { activeMission, activeOutfitId } = getNodePresentation(
-      node, typeof save.activeOutfitId === 'string' ? save.activeOutfitId : null,
-    );
+    const savedOutfitId = typeof save.activeOutfitId === 'string' ? save.activeOutfitId : null;
+    const restoredOutfitId = savedOutfitId === null
+      ? null
+      : LEGACY_OUTFIT_IDS.get(savedOutfitId) ?? savedOutfitId;
+    const { activeMission, activeOutfitId } = getNodePresentation(node, restoredOutfitId);
     prepareNodeAssets(currentNodeId, node, graph);
     set({
       ...resetSceneState,
