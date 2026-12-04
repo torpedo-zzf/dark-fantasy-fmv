@@ -22,12 +22,15 @@ body,
 .df-root {
   width: 100%;
   height: 100%;
+  height: 100dvh;
   margin: 0;
   padding: 0;
   overflow: hidden;
+  overscroll-behavior: none;
   background-color: var(--df-bg);
   color: var(--df-parchment);
   font-family: "Cinzel", "Noto Serif SC", "Songti SC", Georgia, serif;
+  -webkit-tap-highlight-color: transparent;
 }
 
 .df-root {
@@ -249,7 +252,9 @@ body,
   inset: 0;
   width: 100vw;
   height: 100vh;
+  height: 100dvh;
   z-index: 1;
+  touch-action: none;
 }
 
 .df-hotspot-overlay {
@@ -551,7 +556,11 @@ body,
   display: flex;
   flex-direction: column;
   justify-content: space-between;
-  padding: 1.35rem 1.6rem;
+  padding:
+    calc(1.1rem + env(safe-area-inset-top, 0px))
+    calc(1.35rem + env(safe-area-inset-right, 0px))
+    calc(1.1rem + env(safe-area-inset-bottom, 0px))
+    calc(1.35rem + env(safe-area-inset-left, 0px));
 }
 
 .df-hud-top,
@@ -789,6 +798,7 @@ body,
   min-height: 360px;
   border-right: 1px solid var(--df-brass-dim);
   background: #090a0e;
+  touch-action: none;
 }
 
 .df-inspector-hint {
@@ -829,13 +839,167 @@ body,
   line-height: 1.7;
 }
 
+.df-hint-mobile {
+  display: none;
+}
+
+@media (max-aspect-ratio: 1/1) {
+  .df-video-element {
+    object-fit: contain;
+    background: #050507;
+  }
+}
+
 @media (max-width: 720px) {
+  .df-hint-desktop {
+    display: none;
+  }
+  .df-hint-mobile {
+    display: inline;
+  }
+
+  .df-title-screen {
+    padding:
+      calc(1rem + env(safe-area-inset-top, 0px))
+      1rem
+      calc(1rem + env(safe-area-inset-bottom, 0px));
+  }
+
+  .df-title-content {
+    padding: 1.85rem 1.35rem;
+    width: 100%;
+  }
+
+  .df-hud {
+    padding:
+      calc(0.75rem + env(safe-area-inset-top, 0px))
+      calc(0.75rem + env(safe-area-inset-right, 0px))
+      calc(0.75rem + env(safe-area-inset-bottom, 0px))
+      calc(0.75rem + env(safe-area-inset-left, 0px));
+  }
+
+  .df-hud-top {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 0.55rem;
+  }
+
+  .df-chapter-plate {
+    padding: 0.5rem 0.85rem;
+  }
+
+  .df-chapter-phase {
+    font-size: 0.62rem;
+    letter-spacing: 0.14em;
+  }
+
+  .df-chapter-title {
+    font-size: 0.96rem;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .df-hud-top-right {
+    width: 100%;
+    gap: 0.45rem;
+  }
+
+  .df-sanity-gauge {
+    flex: 1;
+    min-width: 0;
+    padding: 0.48rem 0.75rem;
+  }
+
+  .df-etched-icon-btn {
+    width: 42px;
+    height: 42px;
+    flex-shrink: 0;
+  }
+
+  .df-hud-bottom {
+    flex-direction: column-reverse;
+    align-items: stretch;
+    gap: 0.45rem;
+  }
+
+  .df-inventory-bar {
+    max-width: 100%;
+    width: 100%;
+    padding: 0.5rem 0.75rem;
+    gap: 0.55rem;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  .df-inventory-items {
+    flex-wrap: nowrap;
+  }
+
+  .df-item-chip {
+    white-space: nowrap;
+    padding: 0.42rem 0.75rem;
+  }
+
+  .df-controls-hint {
+    text-align: center;
+    font-size: 0.7rem;
+  }
+
+  .df-hotspot-btn {
+    padding: 0.46rem 0.75rem;
+    font-size: 0.76rem;
+    max-width: 190px;
+  }
+
+  .df-hotspot-label {
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .df-video-controls {
+    left: 0.9rem;
+    right: 0.9rem;
+    bottom: calc(5.2rem + env(safe-area-inset-bottom, 0px));
+    flex-direction: column;
+    align-items: stretch;
+    gap: 0.65rem;
+  }
+
+  .df-toast {
+    top: calc(7.6rem + env(safe-area-inset-top, 0px));
+    max-width: 88vw;
+    text-align: center;
+    font-size: 0.8rem;
+  }
+
+  .df-modal-backdrop {
+    padding:
+      calc(0.75rem + env(safe-area-inset-top, 0px))
+      0.75rem
+      calc(0.75rem + env(safe-area-inset-bottom, 0px));
+  }
+
+  .df-inspector-card {
+    max-height: 90dvh;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+  }
+
   .df-inspector-body {
     grid-template-columns: 1fr;
+    overflow-y: auto;
+    min-height: 0;
   }
+
   .df-inspector-viewport {
     border-right: none;
     border-bottom: 1px solid var(--df-brass-dim);
-    min-height: 260px;
+    min-height: 44dvh;
+  }
+
+  .df-inspector-lore {
+    padding: 1.1rem 1.2rem;
   }
 }

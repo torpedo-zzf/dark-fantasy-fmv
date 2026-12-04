@@ -1,265 +1,517 @@
-"""Build original glTF props. Blender +Z becomes glTF +Y, and Blender -Y faces the camera."""
+"""Generate the sanctuary altar and ash reliquary with Blender 5.2.
 
-from array import array
-from math import cos, pi, sin
+Run with: blender -b --factory-startup --python-exit-code 1 \
+    -P scripts/generate_demo_models.py -- assets_raw/tripo_models
+
+Blender +Z maps to glTF +Y, and the camera sees the Blender -Y face.
+"""
+
+import argparse
+from math import cos, pi, sin, sqrt
 from pathlib import Path
+import random
 import sys
 
 import bmesh
 import bpy
-from mathutils import Vector, noise
+from mathutils import Matrix, Vector
+
+sys.dont_write_bytecode = True
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from demo_model_textures import ALTAR, RELIC, Atlas
 
 
-def pbr(name, color, *, metal=0.0, roughness=0.5, emission=None):
-    material = bpy.data.materials.new(name)
-    if material.node_tree is None:
-        material.use_nodes = True
-    material.diffuse_color = (*color, 1.0)
-    shader = material.node_tree.nodes.get("Principled BSDF")
-    shader.inputs["Base Color"].default_value = (*color, 1.0)
-    shader.inputs["Metallic"].default_value = metal
-    shader.inputs["Roughness"].default_value = roughness
-    if emission:
-        shader.inputs["Emission Color"].default_value = (*color, 1.0)
-        shader.inputs["Emission Strength"].default_value = emission
-    return material
+TAU = 2 * pi
+IDENTITY = Matrix.Identity(4)
 
 
-def basalt_material():
-    stone = pbr("Fine-grained sanctuary basalt", (0.044, 0.048, 0.055), roughness=0.91)
-    size = 256
-    image = bpy.data.images.new("Basalt base color", width=size, height=size, alpha=False)
-    pixels = array("f")
-    for y in range(size):
-        for x in range(size):
-            point = Vector((x / size * 6, y / size * 6, 0.73))
-            grain = noise.fractal(point, 0.9, 2.1, 4)
-            vein = max(0.0, 1 - abs(sin(point.x * 5 + point.y * 3 + grain * 7)) * 5)
-            shade = 0.25 + 0.075 * grain + 0.034 * vein
-            pixels.extend((shade * 0.92, shade * 0.99, shade * 1.06, 1.0))
-    image.pixels.foreach_set(pixels)
-    image.update()
-    image.pack()
-    nodes = stone.node_tree.nodes
-    texture = nodes.new("ShaderNodeTexImage")
-    texture.image = image
-    stone.node_tree.links.new(texture.outputs["Color"], nodes.get("Principled BSDF").inputs["Base Color"])
-    return stone
+def mesh(atlas, name, points, faces, surface, *, transform=IDENTITY, chart=None, smooth=False):
+    data = bpy.data.meshes.new(name)
+    data.from_pydata(points, [], faces)
+    data.materials.append(atlas.material)
 
-
-def assign(obj, material):
-    obj.data.materials.append(material)
-    return obj
-
-
-def bevel(obj, width, segments=2):
-    rounded = obj.modifiers.new("Edge chamfers", "BEVEL")
-    rounded.width = width
-    rounded.segments = segments
-    rounded.angle_limit = 0.30
-    rounded.harden_normals = True
-    normals = obj.modifiers.new("Face-weighted normals", "WEIGHTED_NORMAL")
-    normals.keep_sharp = True
-
-
-def box(name, center, dimensions, material, edge=0.01, turn=0.0):
-    bpy.ops.mesh.primitive_cube_add(size=1, location=center)
-    obj = bpy.context.object
-    obj.name = name
-    for vertex in obj.data.vertices:
-        vertex.co.x *= dimensions[0]
-        vertex.co.y *= dimensions[1]
-        vertex.co.z *= dimensions[2]
-    obj.rotation_euler.z = turn
-    if edge:
-        bevel(obj, edge)
-    return assign(obj, material)
-
-
-def loft(name, rings, materials, face_materials=None):
-    """Connect closed profiles with an equal vertex count."""
-    stride = len(rings[0])
-    faces = [tuple(reversed(range(stride)))]
-    for base in range(0, stride * (len(rings) - 1), stride):
-        for index in range(stride):
-            first = base + index
-            second = base + (index + 1) % stride
-            faces.append((first, second, second + stride, first + stride))
-    faces.append(tuple(range(stride * (len(rings) - 1), stride * len(rings))))
-    mesh = bpy.data.meshes.new(name)
-    mesh.from_pydata([point for ring in rings for point in ring], [], faces)
-    for material in materials:
-        mesh.materials.append(material)
-    if face_materials:
-        for face in list(mesh.polygons)[1:-1]:
-            face.material_index = face_materials[(face.index - 1) % stride]
-
+    # Recalculate normals before writing loop-domain UV coordinates.
     editable = bmesh.new()
-    editable.from_mesh(mesh)
+    editable.from_mesh(data)
     bmesh.ops.recalc_face_normals(editable, faces=list(editable.faces))
-    editable.to_mesh(mesh)
+    editable.to_mesh(data)
     editable.free()
-    mesh.update()
-    obj = bpy.data.objects.new(name, mesh)
+    data.update()
+
+    limits = [(min(axis), max(axis)) for axis in zip(*points)]
+    uv = data.uv_layers.new(name="PBR Atlas").uv
+    for polygon in data.polygons:
+        polygon.use_smooth = smooth
+        axis = max(range(3), key=lambda index: abs(polygon.normal[index]))
+        horizontal, vertical = ((1, 2), (0, 2), (0, 1))[axis]
+        u0, u1 = limits[horizontal]
+        v0, v1 = limits[vertical]
+        # Box-projected charts preserve lateral detail across coplanar faces.
+        # Paths and engraved surfaces can supply their own continuous charts.
+        width, height = max(u1 - u0, 1e-5), max(v1 - v0, 1e-5)
+        for loop in polygon.loop_indices:
+            vertex = data.loops[loop].vertex_index
+            point = points[vertex]
+            custom = chart(polygon, vertex, point) if chart else None
+            if custom:
+                key, u, v = custom
+            else:
+                u = (point[horizontal] - u0) / width
+                v = (point[vertical] - v0) / height
+                if polygon.normal[axis] * (-1 if axis == 1 else 1) < 0:
+                    u = 1 - u
+                key = surface
+            uv[loop].vector = atlas.uv(key, u, v)
+
+    data.transform(transform)
+    # glTF's tangent basis is defined on the triangles that reach the browser.
+    # Tessellate after mapping so caps retain the parent face's UV projection.
+    editable = bmesh.new()
+    editable.from_mesh(data)
+    bmesh.ops.triangulate(editable, faces=list(editable.faces))
+    editable.to_mesh(data)
+    editable.free()
+    data.update()
+    obj = bpy.data.objects.new(name, data)
     bpy.context.collection.objects.link(obj)
     return obj
 
 
-def stroke(name, start, end, width, material):
-    direction = Vector(end) - Vector(start)
-    center = Vector(start) + direction / 2
-    obj = box(name, center, (width, width, direction.length), material, edge=width * 0.22)
-    obj.rotation_euler = direction.to_track_quat("Z", "Y").to_euler()
-    return obj
+def profiles(atlas, name, rows, surface, *, closed=False, **kwargs):
+    stride = len(rows[0])
+    length = len(rows)
+    faces = [] if closed else [tuple(reversed(range(stride)))]
+    for row in range(length if closed else length - 1):
+        first, second = row * stride, (row + 1) % length * stride
+        for index in range(stride):
+            end = (index + 1) % stride
+            faces.append((first + index, first + end, second + end, second + index))
+    if not closed:
+        faces.append(tuple(range((length - 1) * stride, length * stride)))
+    return mesh(atlas, name, [point for row in rows for point in row], faces, surface, **kwargs)
 
 
-def disc(name, center, radius, depth, material, *, upright=True, vertices=48):
-    rotation = (pi / 2, 0, 0) if upright else (0, 0, 0)
-    bpy.ops.mesh.primitive_cylinder_add(vertices=vertices, radius=radius, depth=depth, location=center, rotation=rotation)
-    obj = bpy.context.object
-    obj.name = name
-    bevel(obj, min(depth * 0.22, radius * 0.17), 2)
-    return assign(obj, material)
+def extrusion(atlas, name, outline, sections, surface, *, transform=IDENTITY):
+    """Extrude a polygon in the local XY plane with explicit bevel profiles."""
+    cx = sum(x for x, _ in outline) / len(outline)
+    cy = sum(y for _, y in outline) / len(outline)
+    rows = [[(cx + (x - cx) * scale, cy + (y - cy) * scale, z) for x, y in outline]
+            for z, scale in sections]
+    return profiles(atlas, name, rows, surface, transform=transform)
 
 
-def ring(name, center, radius, thickness, material):
-    bpy.ops.mesh.primitive_torus_add(
-        major_radius=radius, minor_radius=thickness, major_segments=40, minor_segments=8,
-        location=center, rotation=(pi / 2, 0, 0),
-    )
-    obj = bpy.context.object
-    obj.name = name
-    for face in obj.data.polygons:
-        face.use_smooth = True
-    return assign(obj, material)
+def lathe(atlas, name, section, surface, *, sides=24, flutes=0, closed=False,
+          transform=IDENTITY, chart=None, smooth=False):
+    """Turn (height, radius) profiles around local Z, optionally closing the bore."""
+    rows = []
+    for z, radius in section:
+        row = []
+        for i in range(sides):
+            angle = TAU * i / sides
+            r = radius * (1 + 0.030 * cos(flutes * angle)) if flutes else radius
+            row.append((r * cos(angle), r * sin(angle), z))
+        rows.append(row)
+    return profiles(atlas, name, rows, surface, closed=closed, transform=transform, chart=chart, smooth=smooth)
+
+
+def tube(atlas, name, path, radius, surface, *, sides=6, closed=False, transform=IDENTITY, smooth=True):
+    """Sweep a faceted metal or stone molding along a planar or helical centerline."""
+    path = [Vector(point) for point in path]
+    rows = []
+    for i, point in enumerate(path):
+        before = path[(i - 1) % len(path)] if i or closed else point
+        after = path[(i + 1) % len(path)] if i + 1 < len(path) or closed else point
+        tangent = (after - before).normalized()
+        guide = Vector((0, 0, 1)) if abs(tangent.z) < 0.92 else Vector((0, 1, 0))
+        axis = tangent.cross(guide).normalized()
+        if i and axis.dot(previous_axis) < 0:
+            axis.negate()
+        previous_axis = axis
+        other = tangent.cross(axis)
+        r = radius if isinstance(radius, (int, float)) else radius[i]
+        rows.append([tuple(point + r * (cos(TAU * j / sides) * axis + sin(TAU * j / sides) * other))
+                     for j in range(sides)])
+    return profiles(atlas, name, rows, surface, closed=closed, transform=transform, smooth=smooth)
+
+
+def medallion(atlas, transform, *, display):
+    """An open reliquary with a carved bronze bezel and a double-ended crystal."""
+    # Model in a local XY face plane. The caller turns local +Z towards the viewer.
+    fine = 112 if display else 32
+    bronze = "bronze"
+    dark = "black_bronze" if display else bronze
+    gilt = "bright_bronze" if display else bronze
+    bezel = [(-0.014, 0.121), (-0.025, 0.131), (-0.025, 0.221), (-0.033, 0.227),
+             (-0.036, 0.267), (-0.028, 0.275), (-0.028, 0.287), (-0.036, 0.292),
+             (-0.038, 0.313), (-0.029, 0.330), (-0.018, 0.336), (0.018, 0.336),
+             (0.029, 0.330), (0.038, 0.313), (0.036, 0.292), (0.028, 0.287),
+             (0.028, 0.275), (0.036, 0.267), (0.033, 0.227), (0.025, 0.221),
+             (0.025, 0.131), (0.014, 0.121)]
+
+    def engraving(polygon, _vertex, point):
+        x, y, _ = point
+        if abs(polygon.normal.z) > 0.64:
+            if polygon.normal.z < 0:
+                x = -x
+            return "engraved", x / 0.73 + 0.5, y / 0.73 + 0.5
+        return None
+
+    lathe(atlas, "Fluted open bronze bezel", bezel, bronze, sides=fine, flutes=16, closed=True,
+          transform=transform, chart=engraving if display else None)
+
+    def polar(radius, angle, depth):
+        return radius * cos(angle), radius * sin(angle), depth
+
+    def ring(name, radius, depth, wire, surface, segments, scallop=0):
+        path = [polar(radius + scallop * cos(8 * TAU * i / segments), TAU * i / segments, depth)
+                for i in range(segments)]
+        tube(atlas, name, path, wire, surface, sides=6 if display else 4, closed=True, transform=transform)
+
+    for side in ((-1, 1) if display else (1,)):
+        ring("Worn outer beading", 0.307, side * 0.038, 0.0052, gilt, 80 if display else 24, 0.004)
+        ring("Inner chamfer and crystal collar", 0.127, side * 0.028, 0.006, gilt, 56 if display else 20)
+        if display:
+            ring("Scalloped tracery bed", 0.204, side * 0.030, 0.004, dark, 64, 0.010)
+        for index in range(8):
+            angle = TAU * index / 8
+            shape = [(0.248, 0), (0.285, -0.022), (0.321, -0.019), (0.351, 0),
+                     (0.321, 0.019), (0.285, 0.022)]
+            outline = [(radius * cos(angle) - across * sin(angle), radius * sin(angle) + across * cos(angle))
+                       for radius, across in shape]
+            foot, mid, peak = side * 0.025, side * 0.044, side * 0.054
+            extrusion(atlas, "Beveled lancet boss", outline, [(foot, 0.92), (mid, 1), (peak, 0.64)],
+                      bronze, transform=transform)
+            x, y, _ = polar(0.311, angle, 0)
+            lathe(atlas, "Hammered boss rivet", [(side * 0.048, 0.010), (side * 0.057, 0.010),
+                                                (side * 0.063, 0.005)], gilt, sides=10 if display else 6,
+                  transform=transform @ Matrix.Translation((x, y, 0)))
+
+            for turn in (-1, 1):
+                sweep = [(0.284, 0.03), (0.255, 0.15), (0.224, 0.27), (0.192, 0.29),
+                         (0.166, 0.20), (0.154, 0.07), (0.168, 0.02), (0.177, 0.14), (0.164, 0.19)]
+                if not display:
+                    sweep = sweep[:6:2] + [sweep[5]]
+                path = [polar(r, angle + turn * offset, side * (0.041 + 0.006 * sin(i * pi / len(sweep))))
+                        for i, (r, offset) in enumerate(sweep)]
+                wire = [0.0057 - 0.0033 * i / (len(path) - 1) for i in range(len(path))]
+                tube(atlas, "Scrolled bronze filigree", path, wire, gilt, sides=6 if display else 4,
+                     transform=transform)
+
+            tooth = [polar(r, angle + k, side * d) for r, k, d in
+                     ((0.144, 0, 0.029), (0.115, 0, 0.048), (0.094, 0, 0.067), (0.083, 0, 0.076))]
+            tube(atlas, "Claw cradling the crystal", tooth, [0.009, 0.008, 0.005, 0.0028], dark,
+                 sides=6, transform=transform)
+
+    # The top bail is open in a front view and welded visually into the upper boss.
+    bail = [(0.043 * cos(a), 0.352 + 0.045 * sin(a), 0.002 * cos(2 * a))
+            for a in (TAU * i / (36 if display else 16) for i in range(36 if display else 16))]
+    tube(atlas, "Open suspension bail", bail, 0.011, gilt, sides=8 if display else 5, closed=True, transform=transform)
+
+    crystal_rows = [(-0.093, 0.016, 0.042), (-0.061, 0.071, 0.102), (-0.012, 0.086, 0.113),
+                    (0.037, 0.078, 0.109), (0.079, 0.054, 0.083), (0.112, 0.017, 0.048)]
+    points = []
+    for row, (depth, width, height) in enumerate(crystal_rows):
+        for i in range(8):
+            angle = TAU * i / 8 + pi / 2 + (row % 2) * 0.094
+            points.append((width * cos(angle) + 0.003 * sin(i + row), height * sin(angle), depth + 0.0035 * sin(i * 2)))
+    faces = [tuple(reversed(range(8)))]
+    for row in range(len(crystal_rows) - 1):
+        for i in range(8):
+            a, b, c, d = row * 8 + i, row * 8 + (i + 1) % 8, (row + 1) * 8 + (i + 1) % 8, (row + 1) * 8 + i
+            faces.extend(((a, b, c), (a, c, d)))
+    faces.append(tuple(range(8 * (len(crystal_rows) - 1), 8 * len(crystal_rows))))
+
+    def crystal_chart(polygon, _vertex, point):
+        x, y, z = point
+        # The cold front and warmer buried facets have independent image detail.
+        warm = sum(points[index][1] for index in polygon.vertices) / len(polygon.vertices) < -0.065
+        surface = "ember_crystal" if display and warm else "crystal"
+        u = 0.5 + (x * 0.72 + z * 0.50) / 0.23
+        v = 0.5 + (y * 0.73 - z * 0.30) / 0.24
+        return surface, u, v
+
+    mesh(atlas, "Double terminated abyssal crystal", points, faces, "crystal",
+         chart=crystal_chart, transform=transform)
+
+
+def chipped_slab(atlas, name, rng, z, height, width, depth, corner, surface, *, center=(0, 0), rough=0.012, turn=0):
+    x, y = width / 2, depth / 2
+    outline = [(-x + corner, -y), (x - corner, -y), (x, -y + corner), (x, y - corner),
+               (x - corner, y), (-x + corner, y), (-x, y - corner), (-x, -y + corner)]
+    chipped = []
+    for index, (ax, ay) in enumerate(outline):
+        bx, by = outline[(index + 1) % len(outline)]
+        chipped.append((ax, ay))
+        if rough:
+            t = rng.uniform(0.31, 0.68)
+            inset = rng.uniform(0.0, rough)
+            distance = sqrt((bx - ax) ** 2 + (by - ay) ** 2)
+            chipped.append((ax + (bx - ax) * t - (by - ay) * inset / distance,
+                            ay + (by - ay) * t + (bx - ax) * inset / distance))
+    inset = min(0.15, height * 0.47 / min(width, depth))
+    transform = Matrix.Translation((*center, 0)) @ Matrix.Rotation(turn, 4, "Z")
+    extrusion(atlas, name, chipped, [(z, 1 - inset), (z + height * 0.24, 1),
+                                    (z + height * 0.73, 1), (z + height, 1 - inset * 1.20)], surface,
+              transform=transform)
+
+
+def arch_points(radius, foot, peak, steps=5):
+    """Sample two intersecting circular arcs and their vertical jambs."""
+    rise = min(peak - foot - 0.025, radius * sqrt(3))
+    spring = peak - rise
+    right = [(radius * (2 * cos(pi * i / (3 * steps)) - 1),
+              spring + rise * sin(pi * i / (3 * steps)) / sin(pi / 3)) for i in range(steps + 1)]
+    return [(-radius, foot), *[(-x, z) for x, z in right[:-1]], right[-1], *reversed(right[:-1]), (radius, foot)]
+
+
+def stone_arch(atlas, location, angle, radius, foot=0.33, peak=0.661):
+    # Local XY is the face and local Z points out from the pedestal.
+    transform = (Matrix.Translation(Vector((*location, 0))) @ Matrix.Rotation(angle, 4, "Z")
+                 @ Matrix.Rotation(pi / 2, 4, "X"))
+    steps = 5 if radius > 0.10 else 3
+    outline = arch_points(radius, foot, peak, steps)
+    extrusion(atlas, "Recessed shadow inside lancet", outline, [(0.002, 0.98), (0.006, 1)], "char", transform=transform)
+    tube(atlas, "Carved outer archivolt", [(x, z, 0.021) for x, z in outline], 0.015, "basalt", sides=5,
+         transform=transform, closed=True, smooth=False)
+    inner = arch_points(radius * 0.79, foot + 0.018, peak - 0.025, steps)
+    tube(atlas, "Chamfered inner archivolt", [(x, z, 0.017) for x, z in inner], 0.0053, "stone_edge", sides=5,
+         transform=transform, closed=True)
+    tube(atlas, "Pierced central Gothic tracery", [(0, foot + 0.022, 0.011), (0, peak - 0.044, 0.013)], 0.0065,
+         "stone_edge", sides=5, transform=transform)
+    if radius > 0.10:
+        for side in (-1, 1):
+            path = [(x + side * radius * 0.31, z, 0.011)
+                    for x, z in arch_points(radius * 0.29, foot + 0.024, peak - 0.106, 3)]
+            tube(atlas, "Cusp of a divided lancet", path, 0.0048, "basalt", sides=4,
+                 transform=transform, closed=True, smooth=False)
+
+
+def candle(atlas, x, y, base, height, rng):
+    transform = Matrix.Translation((x, y, base))
+    cup = [(0, 0.035), (0.006, 0.044), (0.013, 0.045), (0.018, 0.029), (0.026, 0.024),
+           (0.035, 0.034), (0.039, 0.048), (0.053, 0.049), (0.055, 0.044), (0.048, 0.031), (0.039, 0.025)]
+    lathe(atlas, "Fluted black-iron candlestick cup", cup, "iron", sides=16, flutes=8, transform=transform)
+    wax = []
+    for row, (z, radius) in enumerate(((0.047, 0.028), (0.069, 0.030), (height - 0.012, 0.027),
+                                       (height, 0.028), (height + 0.003, 0.019), (height - 0.009, 0.010))):
+        wax.append([(radius * cos(i * TAU / 12) + z * 0.04, radius * sin(i * TAU / 12),
+                     z + (0.0037 if row >= 2 else 0.0011) * sin(i * 1.89 + row * 0.6)) for i in range(12)])
+    profiles(atlas, "Melted tallow candle with collapsed lip", wax, "wax", transform=transform, smooth=True)
+    for i in range(4):
+        a = i * TAU / 4 + rng.uniform(0.0, 0.9)
+        run = rng.uniform(0.029, height * 0.56)
+        levels = (height - 0.004, height - 0.014, height - run + 0.006, height - run)
+        path = [((0.028 + 0.001 * step) * cos(a + 0.04 * step) + 0.04 * z,
+                 (0.028 + 0.001 * step) * sin(a + 0.04 * step), z) for step, z in enumerate(levels)]
+        tube(atlas, "Solidified wax run", path, [0.0032, 0.0054, 0.0044, 0.0020], "wax", sides=5, transform=transform)
+    tube(atlas, "Carbon wick", [(0.005, 0, height - 0.012), (0.009, 0, height + 0.013)], 0.0021, "char",
+         sides=5, transform=transform)
+    flame = [[(0.010 + lean + r * cos(i * TAU / 8), r * sin(i * TAU / 8), height + z)
+              for i in range(8)] for z, r, lean in ((0.006, 0.001, 0), (0.015, 0.0062, 0), (0.026, 0.0045, 0.002),
+                                                    (0.038, 0.0011, 0.005), (0.040, 0.0003, 0.006))]
+    profiles(atlas, "Small warm flame", flame, "flame", transform=transform, smooth=True)
+
+
+def greatsword(atlas):
+    # Fix the blade center on the hotspot, then cant the sword as a single piece.
+    pivot = Vector((0.10, 0, 1.10))
+    tilt = (Matrix.Translation(pivot) @ Matrix.Rotation(pi / 18, 4, "Y")
+            @ Matrix.Diagonal((1, 1, 0.922, 1)) @ Matrix.Translation(-pivot))
+    transform = tilt @ Matrix.Translation((0.10, 0.0, 0.0))
+    blade = []
+    # Explicit edge notches with an asymmetric pitch. Depth stays constant in the
+    # fuller, which sits inside the shoulders of the diamond section on both faces.
+    stations = [(0.835, 0.019, 0.013), (0.900, 0.048, 0.021), (0.980, 0.066, 0.021),
+                (1.015, 0.067, 0.022), (1.020, 0.050, 0.022), (1.040, 0.069, 0.022),
+                (1.118, 0.073, 0.024), (1.190, 0.077, 0.024), (1.265, 0.081, 0.025),
+                (1.280, 0.081, 0.025), (1.287, 0.062, 0.025), (1.308, 0.082, 0.025),
+                (1.382, 0.087, 0.027), (1.457, 0.093, 0.027), (1.470, 0.074, 0.027),
+                (1.493, 0.094, 0.027), (1.558, 0.095, 0.029), (1.604, 0.093, 0.029),
+                (1.650, 0.075, 0.027), (1.684, 0.068, 0.027)]
+    for row, (z, edge, depth) in enumerate(stations):
+        right = edge + (0.013 if row in (4, 10) else 0.0) - (0.013 if row in (6, 13) else 0)
+        shoulder = min(0.042, edge * 0.68)
+        fuller = shoulder * 0.56
+        blade.append([(-edge, 0, z), (-shoulder, -depth, z), (-fuller, -depth * 0.49, z),
+                      (fuller, -depth * 0.49, z), (shoulder, -depth, z), (right, 0, z),
+                      (shoulder, depth, z), (fuller, depth * 0.49, z), (-fuller, depth * 0.49, z),
+                      (-shoulder, depth, z)])
+
+    def blade_chart(polygon, vertex, point):
+        x, _, z = point
+        column = vertex % 10
+        face_columns = {value % 10 for value in polygon.vertices}
+        v = (z - stations[0][0]) / (stations[-1][0] - stations[0][0])
+        if face_columns in ({2, 3}, {7, 8}):
+            return "fuller", 0.08 if column in (2, 7) else 0.92, v
+        return "steel", 0.5 + x * 4.8, v
+
+    profiles(atlas, "Notched diamond blade with recessed fullers", blade, "steel", transform=transform, chart=blade_chart)
+
+    face = transform @ Matrix.Rotation(pi / 2, 4, "X")
+    for side in (-1, 1):
+        outline = [(side * x, z) for x, z in
+                   ((0.019, 1.645), (0.087, 1.628), (0.149, 1.616), (0.210, 1.587), (0.264, 1.581),
+                    (0.291, 1.619), (0.268, 1.609), (0.231, 1.643), (0.155, 1.668), (0.083, 1.698), (0.027, 1.720))]
+        extrusion(atlas, "Swept hooked and beveled crossguard", outline,
+                  [(-0.036, 0.87), (-0.025, 1), (0.025, 1), (0.036, 0.87)], "steel", transform=face)
+        for front in (-1, 1):
+            tracery = [(side * x, z, front * 0.038) for x, z in
+                       ((0.039, 1.684), (0.079, 1.670), (0.125, 1.653), (0.164, 1.645),
+                        (0.202, 1.632), (0.225, 1.613), (0.248, 1.602), (0.266, 1.607))]
+            tube(atlas, "Brass quillon chasing", tracery, [0.006, 0.006, 0.005, 0.005, 0.004, 0.004, 0.003, 0.002],
+                 "bronze", sides=5, transform=face)
+
+    lathe(atlas, "Layered fluted guard collar", [(1.648, 0.046), (1.665, 0.060), (1.685, 0.061),
+                                                 (1.698, 0.046), (1.720, 0.044), (1.728, 0.039)],
+          "bronze", sides=36, flutes=12, transform=transform)
+    lathe(atlas, "Dark tapered leather handle", [(1.708, 0.032), (1.729, 0.036), (1.770, 0.032),
+                                                 (1.854, 0.030), (1.914, 0.034), (1.932, 0.036)],
+          "leather", sides=20, transform=transform, smooth=True)
+    wrap = []
+    for step in range(97):
+        t = step / 96
+        a = TAU * 8 * t
+        r = 0.031 + 0.004 * (2 * t - 1) ** 2
+        wrap.append((r * cos(a), r * sin(a), 1.730 + t * 0.180))
+    tube(atlas, "Spiral leather wrap and raised seams", wrap, 0.0047, "leather", sides=6, transform=transform)
+    for z in (1.719, 1.908, 1.928):
+        lathe(atlas, "Gilt grip binding", [(z, 0.032), (z + 0.003, 0.040), (z + 0.009, 0.040),
+                                         (z + 0.012, 0.033)], "bronze", sides=20, transform=transform)
+    lathe(atlas, "Gothic crown pommel", [(1.936, 0.027), (1.949, 0.046), (1.974, 0.054),
+                                        (1.992, 0.044), (2.001, 0.027), (2.048, 0.003)],
+          "steel", sides=12, flutes=6, transform=transform)
+    for j in range(6):
+        angle = TAU * j / 6
+        path = [(r * cos(angle), r * sin(angle), z) for z, r in ((1.947, 0.035), (1.980, 0.049), (2.016, 0.057))]
+        tube(atlas, "Raked gilded pommel spike", path, [0.009, 0.011, 0.0014], "bronze", sides=5, transform=transform)
+
+
+def floor_flags(atlas, rng):
+    for row in range(5):
+        for column in range(6):
+            if 0 < row < 4 and 0 < column < 5 and (row == 2 or column in (2, 3)):
+                continue
+            x = (column - 2.5) * 0.431 + (row % 2) * 0.026
+            y = (row - 2) * 0.401
+            if (row + column * 2) % 5:
+                chipped_slab(atlas, "Chipped raised flagstone", rng, 0.073, rng.uniform(0.035, 0.048),
+                             rng.uniform(0.389, 0.421), rng.uniform(0.357, 0.389), 0.028, "basalt", center=(x, y))
+            else:
+                scar = [(-0.069, -0.191), (-0.032, -0.064), (0.013, -0.012), (-0.023, 0.075), (0.064, 0.182)]
+                for sign in (-1, 1):
+                    edge = [(x + px + sign * 0.005, y + py) for px, py in scar]
+                    bound = x + sign * 0.206
+                    outline = [(bound, y - 0.174), *edge, (bound, y + 0.169)]
+                    extrusion(atlas, "Flagstone broken along a visible fault", outline,
+                              [(0.073, 0.95), (0.083, 1), (0.110, 1), (0.118, 0.95)], "basalt")
 
 
 def build_altar():
-    stone = basalt_material()
-    shadow = pbr("Obsidian seams", (0.017, 0.023, 0.032), roughness=0.94)
-    brass = pbr("Aged reliquary brass", (0.31, 0.15, 0.044), metal=0.76, roughness=0.34)
-    steel = pbr("Cold steel bevel", (0.24, 0.29, 0.33), metal=0.89, roughness=0.27)
-    blade_core = pbr("Blackened blade fuller", (0.047, 0.059, 0.081), metal=0.83, roughness=0.35)
-    leather = pbr("Charred leather wrap", (0.041, 0.020, 0.012), roughness=0.82)
-    ember = pbr("Amber rune", (0.95, 0.28, 0.035), roughness=0.43, emission=1.65)
-
-    box("Grounded basalt foundation", (0, 0, 0.057), (2.56, 1.96, 0.114), stone, 0.047)
-    for row in range(3):
-        for column in range(4):
-            if row == 1 and column in (1, 2):
-                continue
-            x = (column - 1.5) * 0.59
-            y = (row - 1) * 0.55
-            box("Dressed floor flagstone", (x, y, 0.122), (0.573, 0.530, 0.031), stone, 0.011,
-                turn=(column - row) * 0.006)
+    atlas = Atlas("Sanctuary basalt and cursed steel", ALTAR)
+    rng = random.Random(141)
+    chipped_slab(atlas, "Grounded octagonal sanctuary foundation", rng, 0.0, 0.084, 2.67, 2.045, 0.28, "char")
+    floor_flags(atlas, rng)
     tiers = [
-        (0.178, 1.48, 0.96, 0.115, stone),
-        (0.264, 1.29, 0.82, 0.075, shadow),
-        (0.437, 1.17, 0.71, 0.29, stone),
-        (0.602, 1.28, 0.78, 0.072, shadow),
-        (0.687, 1.45, 0.90, 0.119, stone),
+        (0.108, 0.056, 1.76, 1.20, 0.21, "basalt"), (0.162, 0.043, 1.65, 1.10, 0.19, "stone_edge"),
+        (0.203, 0.036, 1.58, 1.03, 0.17, "char"), (0.236, 0.062, 1.47, 0.94, 0.16, "basalt"),
+        (0.294, 0.433, 1.27, 0.76, 0.125, "basalt"),
+        (0.698, 0.035, 1.39, 0.85, 0.145, "char"), (0.725, 0.033, 1.49, 0.94, 0.18, "stone_edge"),
+        (0.755, 0.053, 1.58, 1.01, 0.185, "basalt"), (0.802, 0.027, 1.62, 1.05, 0.19, "char"),
+        (0.826, 0.031, 1.69, 1.10, 0.20, "stone_edge"), (0.849, 0.075, 1.76, 1.17, 0.22, "basalt"),
     ]
-    for index, (z, width, depth, height, material) in enumerate(tiers):
-        box(f"Altar tier {index + 1}", (0, 0, z), (width, depth, height), material, 0.021)
-    for x in (-0.37, 0, 0.37):
-        box("Recessed face panel", (x, -0.353, 0.44), (0.29, 0.021, 0.194), shadow)
-        top = (x, -0.367, 0.525)
-        for sign in (-1, 1):
-            side = (x + sign * 0.095, -0.367, 0.436)
-            stroke("Pointed inlay", top, side, 0.007, brass)
-            stroke("Pointed inlay", side, (x + sign * 0.095, -0.367, 0.36), 0.007, brass)
-        stroke("Inlay foot", (x - 0.095, -0.367, 0.36), (x + 0.095, -0.367, 0.36), 0.007, brass)
-    for x in (-0.55, 0.55):
-        box("Corner pier", (x, -0.344, 0.436), (0.093, 0.078, 0.247), stone)
-    box("Upper brass seam", (0, -0.396, 0.618), (1.19, 0.015, 0.011), brass, 0.004)
-    disc("Ash medallion visible on the altar", (-0.55, -0.17, 0.754), 0.062, 0.018, brass, upright=False)
-    disc("Ash medallion glint", (-0.55, -0.17, 0.764), 0.023, 0.007,
-         pbr("Cold ash crystal", (0.16, 0.52, 0.78), emission=0.85), upright=False, vertices=8)
+    for z, height, width, depth, corner, stone in tiers:
+        chipped_slab(atlas, "Octagonal basalt course and cornice", rng, z, height, width, depth, corner, stone, rough=0.019)
 
-    x, y = 0.10, 0.0
-    box("Blade socket", (x, y, 0.75), (0.245, 0.127, 0.028), shadow)
-    blade = []
-    for z, width, depth in ((0.732, 0.039, 0.012), (0.85, 0.069, 0.023), (1.26, 0.075, 0.030), (1.34, 0.057, 0.027)):
-        blade.append([(x - width, y, z), (x - width * 0.5, y - depth, z),
-                      (x + width * 0.5, y - depth, z), (x + width, y, z),
-                      (x + width * 0.5, y + depth, z), (x - width * 0.5, y + depth, z)])
-    loft("Six-facet embedded blade", blade, [steel, blade_core], [0, 1, 0, 0, 1, 0])
-    stroke("Amber fuller", (x, y - 0.026, 0.91), (x, y - 0.032, 1.27), 0.009, ember)
-    for z in (0.965, 1.075, 1.185):
-        for sign in (-1, 1):
-            stroke("Split rune stroke", (x, y - 0.034, z), (x + sign * 0.023, y - 0.033, z + 0.030), 0.006, ember)
-        stroke("Rune crossbar", (x - 0.021, y - 0.034, z - 0.027), (x + 0.021, y - 0.034, z - 0.027), 0.006, ember)
-    box("Brass guard collar", (x, y, 1.34), (0.132, 0.081, 0.059), brass, 0.012)
+    # The main relief sits close to the inner masonry, behind its framing piers.
     for sign in (-1, 1):
-        tip = (x + sign * 0.224, y, 1.28)
-        stroke("Swept brass quillon", (x + sign * 0.041, y, 1.345), tip, 0.046, brass)
-        box("Dark quillon cap", tip, (0.048, 0.056, 0.043), blade_core, 0.009)
-    disc("Leather grip", (x, y, 1.455), 0.031, 0.185, leather, upright=False, vertices=12)
-    for i in range(5):
-        disc("Brass grip band", (x, y, 1.387 + i * 0.034), 0.033, 0.008, brass, upright=False, vertices=12)
-    disc("Faceted brass pommel", (x, y, 1.58), 0.051, 0.064, brass, upright=False, vertices=8)
+        face_angle = 0 if sign == -1 else pi
+        for x in (-0.338, 0.0, 0.338):
+            stone_arch(atlas, (x, sign * 0.381), face_angle, 0.126)
+        for y in (-0.113, 0.113):
+            stone_arch(atlas, (sign * 0.636, y), sign * pi / 2, 0.077)
+        for side in (-1, 1):
+            angle = side * pi / 4 if sign == -1 else pi - side * pi / 4
+            stone_arch(atlas, (side * 0.575, sign * 0.320), angle, 0.055, foot=0.372, peak=0.628)
+
+    for y in (-0.406, 0.406):
+        for x in (-0.502, -0.170, 0.170, 0.502):
+            chipped_slab(atlas, "Stepped engaged pier", rng, 0.309, 0.374, 0.061, 0.074, 0.013, "basalt", center=(x, y), rough=0)
+            for z in (0.313, 0.660):
+                chipped_slab(atlas, "Chamfered pier impost", rng, z, 0.032, 0.088, 0.092, 0.016,
+                             "stone_edge", center=(x, y), rough=0)
+
+    for side in (-1, 1):
+        for index in range(11):
+            x = (index - 5) * 0.126
+            chipped_slab(atlas, "Rough-cut stone cornice dentil", rng, 0.766, 0.035, 0.070, 0.067, 0.012,
+                         "stone_edge", center=(x, side * 0.505), rough=0)
+        for index in range(5):
+            chipped_slab(atlas, "Side cornice dentil", rng, 0.767, 0.034, 0.073, 0.060, 0.011,
+                         "stone_edge", center=(side * 0.784, (index - 2) * 0.128), rough=0)
+
+    chipped_slab(atlas, "Fractured black sword socket", rng, 0.911, 0.030, 0.360, 0.209, 0.054,
+                 "char", center=(0.075, 0.0), rough=0.022)
+    for sign in (-1, 1):
+        for x, y, height in ((0.715, -0.306, 0.151 if sign == 1 else 0.117), (0.646, 0.285, 0.196)):
+            candle(atlas, sign * x, y, 0.921, height, rng)
+    candle(atlas, 0.601, -0.349, 0.919, 0.111, rng)
+
+    ash = []
+    for _ in range(160):
+        a = rng.random() * TAU
+        r = sqrt(rng.random()) * 0.131
+        x, y = -0.55 + r * cos(a), -0.15 + r * sin(a) * 0.82
+        size = rng.uniform(0.012, 0.040)
+        if any((x - px) ** 2 + (y - py) ** 2 < (0.65 * (size + other)) ** 2 for px, py, other in ash):
+            continue
+        ash.append((x, y, size))
+        z = rng.uniform(0.916, 0.921)
+        chipped_slab(atlas, "Charcoal and ash around relic", rng, z, rng.uniform(0.010, 0.018),
+                     size, size * 0.77, size * 0.15, "char", center=(x, y), rough=0, turn=a)
+        if len(ash) == 22:
+            break
+    placement = (Matrix.Translation((-0.55, -0.15, 0.936)) @ Matrix.Rotation(-0.52, 4, "Z")
+                 @ Matrix.Rotation(0.30, 4, "X") @ Matrix.Scale(0.235, 4))
+    medallion(atlas, placement, display=False)
+    greatsword(atlas)
+
+
+def bounds():
+    points = [vertex.co for obj in bpy.context.scene.objects if obj.type == "MESH" for vertex in obj.data.vertices]
+    return Vector([min(point[i] for point in points) for i in range(3)]), Vector([max(point[i] for point in points) for i in range(3)])
 
 
 def build_medallion():
-    bronze = pbr("Gothic patinated bronze", (0.105, 0.065, 0.038), metal=0.68, roughness=0.40)
-    gilt = pbr("Worn bronze chasing", (0.34, 0.19, 0.076), metal=0.72, roughness=0.32)
-    recess = pbr("Oxidized recess", (0.021, 0.037, 0.044), metal=0.45, roughness=0.62)
-    crystal = pbr("Pale blue luminous crystal", (0.23, 0.65, 0.98), metal=0.18, roughness=0.22, emission=1.05)
-    facet = pbr("Cold blue crystal facets", (0.095, 0.33, 0.60), metal=0.27, roughness=0.25, emission=0.55)
-    z = 0.222
-    disc("Bronze medallion body", (0, 0, z), 0.206, 0.040, bronze)
-    disc("Recessed patina", (0, -0.022, z), 0.177, 0.014, recess)
-    ring("Front rim bead", (0, -0.028, z), 0.195, 0.008, gilt)
-    ring("Reverse rim bead", (0, 0.022, z), 0.190, 0.008, gilt)
-    ring("Crystal seat", (0, -0.036, z), 0.110, 0.009, gilt)
-    disc("Crystal setting", (0, -0.032, z), 0.107, 0.020, bronze)
-
-    for i in range(8):
-        angle = pi * i / 4
-        direction = Vector((cos(angle), 0, sin(angle)))
-        x, _, tip_z = (direction * 0.191) + Vector((0, 0, z))
-        disc("Rim rivet", (x, -0.036, tip_z), 0.013, 0.015, gilt, vertices=8)
-        rim = (x, -0.033, tip_z)
-        for sign in (-1, 1):
-            swept = angle + sign * 0.18
-            elbow = (0.153 * cos(swept), -0.034, z + 0.153 * sin(swept))
-            foot = (0.118 * cos(angle + sign * 0.35), -0.036, z + 0.118 * sin(angle + sign * 0.35))
-            stroke("Gothic rim tracery", rim, elbow, 0.006, gilt)
-            stroke("Gothic rim tracery", elbow, foot, 0.006, gilt)
-        notch = (0.16 * cos(angle), 0.029, z + 0.16 * sin(angle))
-        stroke("Reverse radial engraving", (0.076 * cos(angle), 0.029, z + 0.076 * sin(angle)), notch, 0.005, gilt)
-
-    profiles = []
-    for y, width, height in ((-0.041, 0.073, 0.096), (-0.065, 0.063, 0.082), (-0.094, 0.027, 0.042)):
-        profiles.append([(width * cos(i * pi / 3), y, z + height * sin(i * pi / 3)) for i in range(6)])
-    loft("Faceted ash crystal", profiles, [crystal, facet], [0, 1, 0, 1, 0, 1])
-    ring("Reverse seal border", (0, 0.026, z), 0.072, 0.005, gilt)
-    # A small bottom lobe gives the prop a clean ground contact and keeps its center on X=0.
-    disc("Grounded lower gothic lobe", (0, 0, 0.022), 0.022, 0.027, bronze, vertices=16)
+    atlas = Atlas("Ash reliquary bronze and abyssal crystal", RELIC)
+    medallion(atlas, Matrix.Rotation(pi / 2, 4, "X"), display=True)
+    minimum, maximum = bounds()
+    center = (minimum + maximum) / 2
+    for obj in bpy.context.scene.objects:
+        obj.data.transform(Matrix.Translation(-center))
 
 
 def export_model(output, build):
     bpy.ops.wm.read_factory_settings(use_empty=True)
     build()
-    depsgraph = bpy.context.evaluated_depsgraph_get()
+    minimum, maximum = bounds()
     triangles = 0
-    positions = []
     for obj in bpy.context.scene.objects:
-        evaluated = obj.evaluated_get(depsgraph)
-        mesh = evaluated.to_mesh()
-        mesh.calc_loop_triangles()
-        triangles += len(mesh.loop_triangles)
-        positions.extend(evaluated.matrix_world @ vertex.co for vertex in mesh.vertices)
-        evaluated.to_mesh_clear()
-    ground = min(point.z for point in positions)
-    if not 0 < triangles < 30_000 or abs(ground) > 0.002:
-        raise RuntimeError(f"{output.name}: {triangles} triangles, base z={ground:.5f}")
-    bpy.ops.export_scene.gltf(filepath=str(output), export_format="GLB", export_apply=True)
-    print(f"{output.name}: {triangles:,} triangles, base z={ground:.5f} m")
+        obj.data.calc_loop_triangles()
+        triangles += len(obj.data.loop_triangles)
+    centered_relic = output.stem == "ash_medallion"
+    correct_pivot = (minimum + maximum).length < 0.002 if centered_relic else abs(minimum.z) < 0.002
+    if not 0 < triangles < 30_000 or not correct_pivot:
+        raise RuntimeError(f"{output.name}: invalid triangle budget or pivot: {triangles}, {minimum}, {maximum}")
+    bpy.ops.export_scene.gltf(filepath=str(output), export_format="GLB", export_animations=False, export_tangents=True)
+    print(f"{output.name}: {triangles:,} triangles, bounds {tuple(minimum)} to {tuple(maximum)}")
 
 
 if __name__ == "__main__":
-    directory = Path(sys.argv[sys.argv.index("--") + 1]).resolve()
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("directory", type=Path)
+    arguments = parser.parse_args(sys.argv[sys.argv.index("--") + 1:])
+    directory = arguments.directory.resolve()
     directory.mkdir(parents=True, exist_ok=True)
     export_model(directory / "tripo_cursed_sword.glb", build_altar)
     export_model(directory / "ash_medallion.glb", build_medallion)

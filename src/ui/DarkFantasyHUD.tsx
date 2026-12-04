@@ -150,7 +150,12 @@ export const DarkFantasyHUD: React.FC<DarkFantasyHUDProps> = ({
 
         {phase === 'explore_3d' && (
           <div className="df-controls-hint">
-            拖拽旋转视角 · 滚轮缩放 · 点击符文菱标调查
+            <span className="df-hint-desktop">
+              拖拽旋转视角 · 滚轮缩放 · 点击符文菱标调查
+            </span>
+            <span className="df-hint-mobile">
+              单指旋转 · 双指缩放 · 点击菱标调查
+            </span>
           </div>
         )}
       </div>

@@ -41,6 +41,19 @@ const InspectedMesh: React.FC<{ item: InventoryItem }> = ({ item }) => {
         const scale = 1.6 / maxDim;
         gltf.scene.scale.setScalar(scale);
         gltf.scene.position.copy(center.multiplyScalar(-scale));
+        gltf.scene.traverse((child) => {
+          const mesh = child as THREE.Mesh;
+          if (mesh.isMesh) {
+            const mats = Array.isArray(mesh.material)
+              ? mesh.material
+              : [mesh.material];
+            mats.forEach((m) => {
+              if (m && 'envMapIntensity' in m) {
+                (m as THREE.MeshStandardMaterial).envMapIntensity = 1.5;
+              }
+            });
+          }
+        });
         setSceneObj(gltf.scene);
       },
       undefined,
