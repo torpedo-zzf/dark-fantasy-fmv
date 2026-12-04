@@ -39,8 +39,13 @@ export interface VideoNode {
   type: 'video';
   title: string;
   subtitle?: string;
+  missionTitle?: string;
+  missionObjective?: string;
   videoSrc: string;
   sanityDelta?: number;
+  wantedDelta?: number;
+  currencyDelta?: number;
+  completeMission?: string;
   preloadNext?: string[];
   nextNode?: string;
   choices?: VideoChoice[];
@@ -58,7 +63,52 @@ export interface Explore3DNode {
   preloadNext?: string[];
 }
 
-export type StoryNode = VideoNode | Explore3DNode;
+export type VideoHotspotIcon = 'question' | 'pin' | 'inspect' | 'wardrobe';
+
+export interface VideoHotspot {
+  id: string;
+  label: string;
+  description?: string;
+  icon?: VideoHotspotIcon;
+  /** Percentage 0..100 within the 16:9 video frame */
+  x: number;
+  y: number;
+  startTime?: number;
+  endTime?: number;
+  grantItem?: string;
+  requiredItem?: string;
+  sanityDelta?: number;
+  wantedDelta?: number;
+  currencyDelta?: number;
+  openWardrobe?: boolean;
+  completeMission?: string;
+  nextNode?: string;
+}
+
+export interface OutfitOption {
+  id: string;
+  code: string;
+  label: string;
+  category: string;
+  videoSrc: string;
+  owned?: boolean;
+}
+
+export interface InteractiveVideoNode {
+  type: 'interactive_video';
+  title: string;
+  subtitle?: string;
+  missionTitle?: string;
+  missionObjective?: string;
+  videoSrc: string;
+  loop?: boolean;
+  wantedLevel?: number;
+  hotspots: VideoHotspot[];
+  outfits?: OutfitOption[];
+  preloadNext?: string[];
+}
+
+export type StoryNode = VideoNode | Explore3DNode | InteractiveVideoNode;
 
 export interface StoryGraph {
   initialNode: string;
@@ -71,6 +121,7 @@ export type EnginePhase =
   | 'video'
   | 'transition'
   | 'explore_3d'
+  | 'interactive_video'
   | 'ending';
 
 export interface SaveState {
@@ -81,4 +132,7 @@ export interface SaveState {
   maxSanity: number;
   flags: Record<string, boolean>;
   timestamp: number;
+  wantedLevel?: number;
+  currency?: number;
+  activeOutfitId?: string | null;
 }

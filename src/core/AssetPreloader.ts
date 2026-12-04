@@ -1,3 +1,4 @@
+/// <reference types="vite/client" />
 import type * as THREE from 'three';
 import type { StoryGraph } from './types';
 
@@ -10,6 +11,13 @@ interface CachedAsset<T> {
 type Disposable = THREE.BufferGeometry | THREE.Material | THREE.Texture;
 
 const revokeVideoUrl = (url: string): void => URL.revokeObjectURL(url);
+
+function resolvePreloadUrl(src: string): string {
+  const base = import.meta.env?.BASE_URL;
+  // Public assets must resolve against the same deployment base as playback.
+  if (base && src.startsWith('/') && !src.startsWith('//')) return `${base}${src.slice(1)}`;
+  return src;
+}
 
 function collectDisposables(root: THREE.Object3D, resources: Set<Disposable>): void {
   function addTextures(value: unknown): void {
@@ -40,19 +48,30 @@ export class AssetPreloader {
   private readonly objects = new Map<string, Set<THREE.Object3D>>();
 
   async preloadForNode(nodeId: string, graph: StoryGraph): Promise<void> {
-    await Promise.all((graph.nodes[nodeId]?.preloadNext ?? []).map((targetId) => {
+    const node = graph.nodes[nodeId];
+    const nextIds = node?.preloadNext ?? [];
+    const targetIds = node?.type === 'interactive_video' ? [nodeId, ...nextIds] : nextIds;
+    await Promise.all(targetIds.map((targetId) => {
       const target = graph.nodes[targetId];
       if (target?.type === 'video') {
-        return this.preload(
-          this.videos, target.videoSrc, targetId,
-          async (response) => URL.createObjectURL(await response.blob()),
-          revokeVideoUrl,
-        );
+        return this.preloadVideoUrl(target.videoSrc, targetId);
+      }
+      if (target?.type === 'interactive_video') {
+        const outfitSources = target.outfits?.map((outfit) => outfit.videoSrc) ?? [];
+        return Promise.all([target.videoSrc, ...outfitSources].map((src) => this.preloadVideoUrl(src, targetId)));
       }
       if (target?.type === 'explore_3d') {
         return this.preload(this.models, target.modelSrc, targetId, (response) => response.arrayBuffer());
       }
     }));
+  }
+
+  preloadVideoUrl(src: string, ownerId: string): Promise<void> {
+    return this.preload(
+      this.videos, src, ownerId,
+      async (response) => URL.createObjectURL(await response.blob()),
+      revokeVideoUrl,
+    );
   }
 
   getPreloadedVideoUrl(src: string): string {
@@ -107,18 +126,18 @@ export class AssetPreloader {
     nodeId: string,
     read: (response: Response) => Promise<T>,
     release?: (value: T) => void,
-  ): Promise<void> | undefined {
+  ): Promise<void> {
     const cached = cache.get(src);
     if (cached) {
       cached.nodeIds.add(nodeId);
-      return cached.pending;
+      return cached.pending ?? Promise.resolve();
     }
 
     const asset: CachedAsset<T> = { nodeIds: new Set([nodeId]) };
     cache.set(src, asset);
     const fetchAsset = async () => {
       try {
-        const response = await fetch(src);
+        const response = await fetch(resolvePreloadUrl(src));
         if (!response.ok || asset.nodeIds.size === 0) return;
         const value = await read(response);
         if (asset.nodeIds.size > 0) asset.value = value;

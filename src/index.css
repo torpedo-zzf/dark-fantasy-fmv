@@ -1003,3 +1003,528 @@ body,
     padding: 1.1rem 1.2rem;
   }
 }
+
+/* ===== Route B: Double-Buffer Interactive Video Stage & 3A Game HUD ===== */
+
+.df-ivideo-stage {
+  position: fixed;
+  inset: 0;
+  z-index: 2;
+  background: #040406;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+}
+
+/* Strictly locks 16:9 coordinate space so spatial hotspots NEVER drift across phone/PC ratios */
+.df-ivideo-frame {
+  position: relative;
+  width: min(100vw, calc(100dvh * 16 / 9));
+  height: min(100dvh, calc(100vw * 9 / 16));
+  background: #050508;
+  overflow: hidden;
+  box-shadow: 0 0 80px rgba(0, 0, 0, 0.9);
+}
+
+.df-ivideo-slot {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  opacity: 0;
+  transition: opacity 0.24s ease;
+  pointer-events: none;
+}
+
+.df-ivideo-slot.is-active {
+  opacity: 1;
+}
+
+.df-ivideo-vignette {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  box-shadow: inset 0 0 110px rgba(0, 0, 0, 0.72);
+}
+
+.df-spatial-layer {
+  position: absolute;
+  inset: 0;
+  z-index: 6;
+  pointer-events: none;
+}
+
+.df-spatial-marker {
+  position: absolute;
+  transform: translate(-50%, -50%);
+  pointer-events: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  padding: 0.36rem 0.78rem 0.36rem 0.42rem;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.28);
+  background: rgba(10, 12, 18, 0.82);
+  color: #f4f1e6;
+  font-family: inherit;
+  font-size: 0.78rem;
+  letter-spacing: 0.04em;
+  white-space: nowrap;
+  cursor: pointer;
+  backdrop-filter: blur(6px);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.65);
+  transition: transform 0.2s ease, border-color 0.2s ease, box-shadow 0.2s ease;
+  animation: df-float-marker 2.6s ease-in-out infinite;
+}
+
+.df-spatial-marker:hover,
+.df-spatial-marker.is-focused {
+  transform: translate(-50%, -56%) scale(1.06);
+  border-color: var(--df-brass-bright);
+  box-shadow: 0 0 22px rgba(230, 197, 122, 0.45);
+}
+
+.df-spatial-badge {
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  color: #0b0d12;
+  background: #e6c57a;
+}
+
+.df-spatial-marker.icon-question .df-spatial-badge {
+  background: #38bdf8;
+  color: #06131c;
+  box-shadow: 0 0 14px rgba(56, 189, 248, 0.65);
+}
+
+.df-spatial-marker.icon-pin .df-spatial-badge {
+  background: #ef4444;
+  color: #fff;
+  box-shadow: 0 0 14px rgba(239, 68, 68, 0.65);
+}
+
+.df-spatial-marker.icon-wardrobe .df-spatial-badge {
+  background: #f59e0b;
+  color: #160e02;
+}
+
+.df-spatial-marker.is-collected {
+  opacity: 0.75;
+}
+
+@keyframes df-float-marker {
+  0%,
+  100% {
+    margin-top: 0;
+  }
+  50% {
+    margin-top: -5px;
+  }
+}
+
+/* ===== GTA-style Mission Card, Currency/Stars & Radar Minimap ===== */
+
+.df-hud-top-left {
+  display: flex;
+  flex-direction: column;
+  gap: 0.55rem;
+  max-width: 310px;
+}
+
+.df-mission-card {
+  padding: 0.6rem 0.9rem;
+  background: rgba(8, 10, 14, 0.82);
+  border-left: 3px solid #f2c14e;
+  backdrop-filter: blur(8px);
+  box-shadow: 0 10px 26px rgba(0, 0, 0, 0.55);
+}
+
+.df-mission-card-tag {
+  font-size: 0.66rem;
+  font-weight: 700;
+  letter-spacing: 0.14em;
+  color: #f2c14e;
+  margin-bottom: 0.18rem;
+}
+
+.df-mission-card-title {
+  font-size: 0.9rem;
+  font-weight: 600;
+  color: #ffffff;
+  margin-bottom: 0.16rem;
+}
+
+.df-mission-card-obj {
+  font-size: 0.75rem;
+  color: #c8ccd6;
+  line-height: 1.4;
+}
+
+.df-hud-top-right-stack {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 0.48rem;
+}
+
+.df-gta-status {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 0.2rem;
+  text-shadow: 0 2px 8px rgba(0, 0, 0, 0.95);
+}
+
+.df-currency-readout {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 1.18rem;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  color: #ffffff;
+  -webkit-text-stroke: 0.6px rgba(0, 0, 0, 0.85);
+}
+
+.df-wanted-stars {
+  display: inline-flex;
+  gap: 0.18rem;
+  color: rgba(255, 255, 255, 0.38);
+}
+
+.df-wanted-stars svg.is-lit {
+  color: #ffffff;
+  filter: drop-shadow(0 0 6px rgba(255, 255, 255, 0.55));
+}
+
+.df-wanted-stars.is-high svg.is-lit {
+  color: #ef4444;
+  filter: drop-shadow(0 0 8px rgba(239, 68, 68, 0.85));
+  animation: df-wanted-pulse 0.85s ease-in-out infinite alternate;
+}
+
+@keyframes df-wanted-pulse {
+  from {
+    opacity: 0.65;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+.df-etched-icon-btn.is-active {
+  border-color: var(--df-brass-bright);
+  color: var(--df-brass-bright);
+  background: rgba(184, 148, 84, 0.24);
+}
+
+.df-hud-bottom-left {
+  display: flex;
+  align-items: flex-end;
+  gap: 0.9rem;
+}
+
+.df-radar-wrap {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.35rem;
+  flex-shrink: 0;
+}
+
+.df-radar-circle {
+  position: relative;
+  width: 96px;
+  height: 96px;
+  border-radius: 50%;
+  border: 2.5px solid rgba(255, 255, 255, 0.68);
+  overflow: hidden;
+  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.75);
+}
+
+.df-radar-svg {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
+.df-radar-north {
+  position: absolute;
+  top: 4px;
+  left: 50%;
+  transform: translateX(-50%);
+  font-size: 0.6rem;
+  font-weight: 800;
+  color: #fff;
+  background: rgba(0, 0, 0, 0.72);
+  padding: 0 0.22rem;
+  border-radius: 2px;
+}
+
+.df-radar-bars {
+  width: 96px;
+  display: grid;
+  grid-template-columns: 1.5fr 1fr 0.9fr;
+  gap: 3px;
+}
+
+.df-rbar {
+  height: 5px;
+  background: rgba(0, 0, 0, 0.7);
+  overflow: hidden;
+}
+
+.df-rbar > span {
+  display: block;
+  height: 100%;
+  transition: width 0.3s ease;
+}
+
+/* ===== GTA6-style Translucent Wardrobe Drawer ===== */
+
+.df-wardrobe-drawer {
+  position: fixed;
+  top: calc(5.2rem + env(safe-area-inset-top, 0px));
+  left: calc(1.35rem + env(safe-area-inset-left, 0px));
+  z-index: 28;
+  width: min(320px, calc(100vw - 2rem));
+  background: rgba(8, 10, 15, 0.84);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  backdrop-filter: blur(12px);
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.75);
+  color: #f3f4f6;
+}
+
+.df-wardrobe-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  padding: 0.85rem 1rem;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.12);
+}
+
+.df-wardrobe-kicker {
+  display: block;
+  font-size: 0.95rem;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  margin-bottom: 0.45rem;
+}
+
+.df-wardrobe-tabs {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  font-size: 0.68rem;
+  letter-spacing: 0.08em;
+}
+
+.df-wardrobe-key {
+  padding: 0.08rem 0.34rem;
+  border-radius: 3px;
+  background: #ffffff;
+  color: #0b0d12;
+  font-weight: 800;
+  font-size: 0.62rem;
+}
+
+.df-wardrobe-tab {
+  color: rgba(255, 255, 255, 0.45);
+}
+
+.df-wardrobe-tab.is-active {
+  color: #0b0d12;
+  background: #ffffff;
+  padding: 0.1rem 0.42rem;
+  font-weight: 700;
+}
+
+.df-wardrobe-list {
+  display: flex;
+  flex-direction: column;
+}
+
+.df-wardrobe-row {
+  display: flex;
+  align-items: center;
+  gap: 0.7rem;
+  width: 100%;
+  padding: 0.72rem 1rem;
+  border: none;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+  background: transparent;
+  color: #e5e7eb;
+  font-family: inherit;
+  font-size: 0.86rem;
+  text-align: left;
+  cursor: pointer;
+  transition: background 0.16s ease, color 0.16s ease;
+}
+
+.df-wardrobe-row:hover {
+  background: rgba(255, 255, 255, 0.1);
+}
+
+.df-wardrobe-row.is-active {
+  background: linear-gradient(90deg, #ffffff 0%, rgba(255, 255, 255, 0.78) 100%);
+  color: #090b10;
+  font-weight: 700;
+}
+
+.df-wardrobe-code {
+  font-family: ui-monospace, SFMono-Regular, monospace;
+  opacity: 0.72;
+}
+
+.df-wardrobe-meta {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+}
+
+.df-wardrobe-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0.65rem 1rem;
+  font-size: 0.72rem;
+  color: rgba(255, 255, 255, 0.72);
+}
+
+.df-wardrobe-prompts {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.85rem;
+}
+
+.df-wardrobe-prompts b {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: #ffffff;
+  color: #0b0d12;
+  font-size: 0.66rem;
+  margin-left: 0.25rem;
+}
+
+.df-wardrobe-exit {
+  border: none;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+  padding: 0;
+}
+
+/* ===== Gold "任务完成" Mission Complete Banner ===== */
+
+.df-mission-banner {
+  position: fixed;
+  inset: 0;
+  z-index: 35;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: auto;
+  background: radial-gradient(
+    circle at center,
+    rgba(0, 0, 0, 0.45) 0%,
+    rgba(0, 0, 0, 0.08) 65%
+  );
+  animation: df-banner-in 0.35s ease-out;
+}
+
+.df-mission-banner-inner {
+  text-align: center;
+  padding: 1.4rem 2.8rem;
+}
+
+.df-mission-banner-sub {
+  display: block;
+  font-size: 0.82rem;
+  letter-spacing: 0.32em;
+  color: #f3d285;
+  text-shadow: 0 2px 12px rgba(0, 0, 0, 0.9);
+  margin-bottom: 0.3rem;
+}
+
+.df-mission-banner-title {
+  margin: 0;
+  font-size: clamp(2.1rem, 6vw, 3.8rem);
+  font-weight: 800;
+  letter-spacing: 0.14em;
+  background: linear-gradient(180deg, #fff4cc 0%, #e5b24c 55%, #9a691e 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  filter: drop-shadow(0 6px 22px rgba(0, 0, 0, 0.9));
+}
+
+@keyframes df-banner-in {
+  from {
+    opacity: 0;
+    transform: scale(0.92);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+@media (max-width: 720px) {
+  .df-hud-top-left {
+    max-width: 100%;
+  }
+  .df-mission-card {
+    padding: 0.42rem 0.68rem;
+  }
+  .df-mission-card-obj {
+    display: none;
+  }
+  .df-hud-top-right-stack {
+    width: 100%;
+    align-items: stretch;
+  }
+  .df-gta-status {
+    flex-direction: row;
+    align-items: center;
+    justify-content: space-between;
+  }
+  .df-currency-readout {
+    font-size: 0.96rem;
+  }
+  .df-hud-bottom-left {
+    width: 100%;
+    gap: 0.55rem;
+  }
+  .df-radar-circle {
+    width: 66px;
+    height: 66px;
+  }
+  .df-radar-bars {
+    width: 66px;
+  }
+  .df-spatial-marker {
+    padding: 0.28rem 0.58rem 0.28rem 0.3rem;
+    font-size: 0.7rem;
+  }
+  .df-spatial-badge {
+    width: 22px;
+    height: 22px;
+  }
+  .df-wardrobe-drawer {
+    top: auto;
+    bottom: calc(1rem + env(safe-area-inset-bottom, 0px));
+    left: 0.75rem;
+    right: 0.75rem;
+    width: auto;
+  }
+}

@@ -22,9 +22,89 @@
       "title": "沉没圣堂的守夜人",
       "videoSrc": "/videos/muse_intro_sanctuary.mp4",
       "preloadNext": [
-        "node_02_altar_explore"
+        "node_02_sanctuary_hub"
       ],
-      "nextNode": "node_02_altar_explore"
+      "nextNode": "node_02_sanctuary_hub"
+    },
+    "node_02_sanctuary_hub": {
+      "type": "interactive_video",
+      "title": "沉没圣堂 · 守夜人广场",
+      "missionTitle": "Sanctuary Investigation",
+      "missionObjective": "调查圣堂祭坛并收集线索，或切换行装",
+      "videoSrc": "/videos/muse_intro_sanctuary.mp4",
+      "loop": true,
+      "wantedLevel": 1,
+      "outfits": [
+        {
+          "id": "night_cloak",
+          "code": "01",
+          "label": "夜行披风",
+          "category": "披风",
+          "videoSrc": "/videos/muse_intro_sanctuary.mp4",
+          "owned": true
+        },
+        {
+          "id": "ash_regalia",
+          "code": "02",
+          "label": "灰烬礼装",
+          "category": "礼装",
+          "videoSrc": "/videos/secret_door_awakening.mp4",
+          "owned": true
+        },
+        {
+          "id": "travel_cloak",
+          "code": "03",
+          "label": "远行斗篷",
+          "category": "斗篷",
+          "videoSrc": "/videos/retreat_ending.mp4",
+          "owned": true
+        }
+      ],
+      "hotspots": [
+        {
+          "id": "hs_clue_medallion",
+          "icon": "question",
+          "x": 30,
+          "y": 52,
+          "label": "调查香灰中的徽章",
+          "grantItem": "ash_medallion",
+          "sanityDelta": -10,
+          "currencyDelta": 1200,
+          "wantedDelta": 1
+        },
+        {
+          "id": "hs_wardrobe_mirror",
+          "icon": "wardrobe",
+          "x": 72,
+          "y": 56,
+          "label": "更换守夜人行装",
+          "openWardrobe": true
+        },
+        {
+          "id": "hs_enter_altar_3d",
+          "icon": "inspect",
+          "x": 50,
+          "y": 44,
+          "label": "近距检视祭坛断剑 (3D)",
+          "nextNode": "node_02_altar_explore"
+        },
+        {
+          "id": "hs_trigger_secret_door",
+          "icon": "pin",
+          "x": 52,
+          "y": 68,
+          "label": "开启圣堂暗门",
+          "grantItem": "rune_sword",
+          "completeMission": "任务完成 · 暗门已启",
+          "wantedDelta": 2,
+          "currencyDelta": 5000,
+          "nextNode": "node_03_secret_door_video"
+        }
+      ],
+      "preloadNext": [
+        "node_02_altar_explore",
+        "node_03_secret_door_video"
+      ]
     },
     "node_02_altar_explore": {
       "type": "explore_3d",

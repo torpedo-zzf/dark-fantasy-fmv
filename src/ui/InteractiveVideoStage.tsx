@@ -1,0 +1,261 @@
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Eye, HelpCircle, Lock, MapPin, Shirt } from 'lucide-react';
+import type { InteractiveVideoNode, VideoHotspot } from '../core/types';
+import { assetPreloader } from '../core/AssetPreloader';
+import { resolveAssetUrl } from '../scene/gltfLoader';
+
+interface InteractiveVideoStageProps {
+  nodeId: string;
+  node: InteractiveVideoNode;
+  activeOutfitId: string | null;
+  inventory: string[];
+  wardrobeOpen: boolean;
+  onProgress: (progress01: number) => void;
+  onInteractHotspot: (hotspotId: string) => void;
+  onGamepadNav?: (action: 'up' | 'down' | 'confirm' | 'back') => void;
+}
+
+/**
+ * Route B Double-Buffered A/B Zero-Blink Interactive Video Stage.
+ * - Uses two ping-pong <video> slots so outfit switches and scene loops transition with 0ms black flash.
+ * - Locks spatial hotspots (`?` / `📍` / `👗` / `🔍`) strictly to the rendered 16:9 video box across mobile & PC.
+ * - Polls standard Gamepad API (`A`/`B`/`D-Pad`) for console-like control.
+ */
+export const InteractiveVideoStage: React.FC<InteractiveVideoStageProps> = ({
+  nodeId,
+  node,
+  activeOutfitId,
+  inventory,
+  wardrobeOpen,
+  onProgress,
+  onInteractHotspot,
+  onGamepadNav,
+}) => {
+  const activeOutfit = useMemo(
+    () => node.outfits?.find((o) => o.id === activeOutfitId) ?? null,
+    [node.outfits, activeOutfitId]
+  );
+
+  const desiredRawSrc = activeOutfit?.videoSrc ?? node.videoSrc;
+  const desiredSrc = resolveAssetUrl(
+    assetPreloader.getPreloadedVideoUrl(desiredRawSrc)
+  );
+
+  // Double-buffer A/B slots
+  const [activeSlot, setActiveSlot] = useState<'A' | 'B'>('A');
+  const [slotSrcs, setSlotSrcs] = useState<{ A: string; B: string }>({
+    A: desiredSrc,
+    B: '',
+  });
+  const [currentTime, setCurrentTime] = useState(0);
+  const [focusedHotspotIdx, setFocusedHotspotIdx] = useState(0);
+
+  const videoARef = useRef<HTMLVideoElement | null>(null);
+  const videoBRef = useRef<HTMLVideoElement | null>(null);
+
+  // Preload outfit videos in background for instant Wardrobe switching
+  useEffect(() => {
+    node.outfits?.forEach((outfit) => {
+      void assetPreloader.preloadVideoUrl(outfit.videoSrc, nodeId);
+    });
+  }, [node.outfits, nodeId]);
+
+  // Swap into the standby video slot whenever desiredSrc changes -> zero black blink!
+  useEffect(() => {
+    const currentVisibleSrc = activeSlot === 'A' ? slotSrcs.A : slotSrcs.B;
+    if (desiredSrc === currentVisibleSrc) return;
+
+    const standbySlot = activeSlot === 'A' ? 'B' : 'A';
+    setSlotSrcs((prev) => ({ ...prev, [standbySlot]: desiredSrc }));
+
+    const standbyEl =
+      standbySlot === 'A' ? videoARef.current : videoBRef.current;
+    if (!standbyEl) {
+      setActiveSlot(standbySlot);
+      return;
+    }
+
+    let settled = false;
+    const commitSwap = () => {
+      if (settled) return;
+      settled = true;
+      standbyEl.currentTime = 0;
+      void standbyEl.play().catch(() => {});
+      setActiveSlot(standbySlot);
+    };
+
+    standbyEl.addEventListener('canplay', commitSwap, { once: true });
+    standbyEl.load();
+    const fallbackTimer = window.setTimeout(commitSwap, 260);
+
+    return () => {
+      window.clearTimeout(fallbackTimer);
+      standbyEl.removeEventListener('canplay', commitSwap);
+    };
+  }, [desiredSrc, activeSlot, slotSrcs.A, slotSrcs.B]);
+
+  // Ensure active slot is playing
+  useEffect(() => {
+    const activeEl = activeSlot === 'A' ? videoARef.current : videoBRef.current;
+    if (activeEl) {
+      void activeEl.play().catch(() => {});
+    }
+  }, [activeSlot, nodeId]);
+
+  const handleTimeUpdate = useCallback(
+    (slot: 'A' | 'B') => {
+      if (slot !== activeSlot) return;
+      const el = slot === 'A' ? videoARef.current : videoBRef.current;
+      if (!el || !el.duration || Number.isNaN(el.duration)) return;
+      setCurrentTime(el.currentTime);
+      onProgress(el.currentTime / el.duration);
+    },
+    [activeSlot, onProgress]
+  );
+
+  // Filter hotspots by optional [startTime, endTime] window
+  const visibleHotspots = useMemo(
+    () =>
+      node.hotspots.filter((hs) => {
+        if (hs.startTime !== undefined && currentTime < hs.startTime) return false;
+        if (hs.endTime !== undefined && currentTime > hs.endTime) return false;
+        return true;
+      }),
+    [node.hotspots, currentTime]
+  );
+
+  // Gamepad API polling (A = button 0, B = button 1, D-Pad Up/Down = 12/13)
+  useEffect(() => {
+    let rafId = 0;
+    let lastPress = 0;
+
+    const pollGamepad = (now: number) => {
+      const pads = navigator.getGamepads ? navigator.getGamepads() : [];
+      const pad = pads[0];
+      if (pad && now - lastPress > 220) {
+        const up = pad.buttons[12]?.pressed || (pad.axes[1] ?? 0) < -0.6;
+        const down = pad.buttons[13]?.pressed || (pad.axes[1] ?? 0) > 0.6;
+        const confirm = pad.buttons[0]?.pressed;
+        const back = pad.buttons[1]?.pressed;
+
+        if (wardrobeOpen && onGamepadNav) {
+          if (up) {
+            lastPress = now;
+            onGamepadNav('up');
+          } else if (down) {
+            lastPress = now;
+            onGamepadNav('down');
+          } else if (confirm) {
+            lastPress = now;
+            onGamepadNav('confirm');
+          } else if (back) {
+            lastPress = now;
+            onGamepadNav('back');
+          }
+        } else if (!wardrobeOpen && visibleHotspots.length > 0) {
+          if (up) {
+            lastPress = now;
+            setFocusedHotspotIdx(
+              (idx) => (idx - 1 + visibleHotspots.length) % visibleHotspots.length
+            );
+          } else if (down) {
+            lastPress = now;
+            setFocusedHotspotIdx((idx) => (idx + 1) % visibleHotspots.length);
+          } else if (confirm) {
+            lastPress = now;
+            const target = visibleHotspots[focusedHotspotIdx];
+            if (target) onInteractHotspot(target.id);
+          }
+        }
+      }
+      rafId = requestAnimationFrame(pollGamepad);
+    };
+
+    rafId = requestAnimationFrame(pollGamepad);
+    return () => cancelAnimationFrame(rafId);
+  }, [
+    wardrobeOpen,
+    onGamepadNav,
+    visibleHotspots,
+    focusedHotspotIdx,
+    onInteractHotspot,
+  ]);
+
+  const renderIcon = (hs: VideoHotspot) => {
+    switch (hs.icon) {
+      case 'question':
+        return <HelpCircle size={17} />;
+      case 'pin':
+        return <MapPin size={17} />;
+      case 'wardrobe':
+        return <Shirt size={16} />;
+      default:
+        return <Eye size={16} />;
+    }
+  };
+
+  return (
+    <div className="df-ivideo-stage">
+      {/* Aspect-locked 16:9 cinema viewport so spatial hotspots NEVER drift across phone/PC ratios */}
+      <div className="df-ivideo-frame">
+        <video
+          ref={videoARef}
+          src={slotSrcs.A || undefined}
+          className={`df-ivideo-slot ${activeSlot === 'A' ? 'is-active' : ''}`}
+          autoPlay
+          muted
+          loop={node.loop ?? true}
+          playsInline
+          onTimeUpdate={() => handleTimeUpdate('A')}
+        />
+        <video
+          ref={videoBRef}
+          src={slotSrcs.B || undefined}
+          className={`df-ivideo-slot ${activeSlot === 'B' ? 'is-active' : ''}`}
+          autoPlay
+          muted
+          loop={node.loop ?? true}
+          playsInline
+          onTimeUpdate={() => handleTimeUpdate('B')}
+        />
+
+        {/* Subtle AAA Film Vignette */}
+        <div className="df-ivideo-vignette" />
+
+        {/* 16:9-Locked Spatial Hotspots (`?` / `📍` / `👗` / `🔍`) */}
+        {!wardrobeOpen && (
+          <div className="df-spatial-layer">
+            {visibleHotspots.map((hs, idx) => {
+              const isLocked = Boolean(
+                hs.requiredItem && !inventory.includes(hs.requiredItem)
+              );
+              const isCollected = Boolean(
+                hs.grantItem && inventory.includes(hs.grantItem)
+              );
+              const isFocused = idx === focusedHotspotIdx;
+
+              return (
+                <button
+                  key={hs.id}
+                  type="button"
+                  style={{ left: `${hs.x}%`, top: `${hs.y}%` }}
+                  className={`df-spatial-marker icon-${hs.icon ?? 'inspect'} ${
+                    isLocked ? 'is-locked' : ''
+                  } ${isCollected ? 'is-collected' : ''} ${
+                    isFocused ? 'is-focused' : ''
+                  }`}
+                  onClick={() => onInteractHotspot(hs.id)}
+                >
+                  <span className="df-spatial-badge">
+                    {isLocked ? <Lock size={14} /> : renderIcon(hs)}
+                  </span>
+                  <span className="df-spatial-label">{hs.label}</span>
+                </button>
+              );
+            })}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+};

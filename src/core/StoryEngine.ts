@@ -1,10 +1,13 @@
 import { create } from 'zustand';
 import storyGraph from '../data/storyGraph.json';
 import { assetPreloader } from './AssetPreloader';
+import { platformBridge } from './PlatformBridge';
 import type { EnginePhase, InventoryItem, SaveState, StoryGraph, StoryNode } from './types';
 
 const SAVE_KEY = 'dark_fantasy_fmv_save_v1';
 const MAX_SANITY = 100;
+const DEFAULT_WANTED_LEVEL = 1;
+const DEFAULT_CURRENCY = 48_219;
 // JSON imports widen node types and three-coordinate positions to strings and arrays.
 const graph = storyGraph as unknown as StoryGraph;
 
@@ -17,6 +20,12 @@ interface StoryStore {
   sanity: number;
   maxSanity: number;
   flags: Record<string, boolean>;
+  wantedLevel: number;
+  currency: number;
+  activeMission: { title: string; objective: string } | null;
+  missionBanner: string | null;
+  activeOutfitId: string | null;
+  wardrobeOpen: boolean;
   inspectingItemId: string | null;
   lastVideoFrameDataUrl: string | null;
   hasSave: boolean;
@@ -34,6 +43,10 @@ interface StoryStore {
   selectVideoChoice(choiceId: string): void;
   completeTransition(): void;
   interactHotspot(hotspotId: string): void;
+  interactVideoHotspot(hotspotId: string): void;
+  selectOutfit(outfitId: string): void;
+  toggleWardrobe(open?: boolean): void;
+  dismissMissionBanner(): void;
   openInspect(itemId: string): void;
   closeInspect(): void;
   adjustSanity(delta: number): void;
@@ -44,6 +57,7 @@ const resetSceneState = {
   inspectingItemId: null,
   lastVideoFrameDataUrl: null,
   preloadedAt60ForNode: null,
+  wardrobeOpen: false,
 };
 
 function newProgress(currentNodeId: string) {
@@ -54,6 +68,11 @@ function newProgress(currentNodeId: string) {
     sanity: MAX_SANITY,
     maxSanity: MAX_SANITY,
     flags: {} as Record<string, boolean>,
+    wantedLevel: DEFAULT_WANTED_LEVEL,
+    currency: DEFAULT_CURRENCY,
+    activeMission: null,
+    missionBanner: null,
+    activeOutfitId: null,
   };
 }
 
@@ -65,9 +84,45 @@ function clampSanity(sanity: number, maxSanity: number): number {
   return Math.min(maxSanity, Math.max(0, sanity));
 }
 
+function clampWantedLevel(level: number): number {
+  return Math.min(5, Math.max(0, level));
+}
+
+function getNodePresentation(node: StoryNode, activeOutfitId: string | null) {
+  const outfits = node.type === 'interactive_video' ? node.outfits : undefined;
+  const completeMission = node.type === 'video' ? node.completeMission : undefined;
+  return {
+    activeMission: node.type !== 'explore_3d' && node.missionTitle && !completeMission
+      ? { title: node.missionTitle, objective: node.missionObjective ?? '' }
+      : null,
+    activeOutfitId: outfits?.length && !outfits.some(({ id }) => id === activeOutfitId)
+      ? outfits[0].id
+      : activeOutfitId,
+    completeMission,
+  };
+}
+
+function getArrivalStats(node: StoryNode, wantedLevel: number, currency: number) {
+  if (node.type === 'interactive_video') {
+    return { wantedLevel: clampWantedLevel(node.wantedLevel ?? wantedLevel), currency };
+  }
+  if (node.type === 'video') {
+    return {
+      wantedLevel: clampWantedLevel(wantedLevel + (node.wantedDelta ?? 0)),
+      currency: currency + (node.currencyDelta ?? 0),
+    };
+  }
+  return { wantedLevel, currency };
+}
+
+function prepareNodeAssets(nodeId: string, node: StoryNode, graph: StoryGraph): void {
+  assetPreloader.releaseUnusedAssets(nodeId, node.preloadNext);
+  if (node.type === 'interactive_video') void assetPreloader.preloadForNode(nodeId, graph);
+}
+
 function readSave(graph: StoryGraph): SaveState | null {
   try {
-    const raw = globalThis.localStorage?.getItem(SAVE_KEY);
+    const raw = platformBridge.readStorage(SAVE_KEY);
     if (!raw) return null;
     const save: Partial<SaveState> | null = JSON.parse(raw);
     if (
@@ -98,10 +153,16 @@ export const useStoryStore = create<StoryStore>((set, get) => ({
     const { graph, saveGame } = get();
     const node = getNode(graph, graph.initialNode);
     if (!node) return;
-    assetPreloader.releaseUnusedAssets(graph.initialNode, node.preloadNext);
+    const progress = newProgress(graph.initialNode);
+    const { activeMission, activeOutfitId, completeMission } = getNodePresentation(node, null);
+    prepareNodeAssets(graph.initialNode, node, graph);
     set({
-      ...newProgress(graph.initialNode),
+      ...progress,
       ...resetSceneState,
+      ...getArrivalStats(node, progress.wantedLevel, progress.currency),
+      activeMission,
+      activeOutfitId,
+      missionBanner: completeMission ?? null,
       phase: node.type,
       visitedNodes: [graph.initialNode],
       notification: null,
@@ -117,9 +178,15 @@ export const useStoryStore = create<StoryStore>((set, get) => ({
       set({ hasSave: false });
       return false;
     }
-    const { currentNodeId, visitedNodes, inventory, sanity, flags } = save;
+    const { currentNodeId, visitedNodes, inventory, sanity, flags, wantedLevel, currency } = save;
     const maxSanity = Math.min(save.maxSanity, MAX_SANITY);
-    assetPreloader.releaseUnusedAssets(currentNodeId, node.preloadNext);
+    const defaultWantedLevel = node.type === 'interactive_video'
+      ? node.wantedLevel ?? DEFAULT_WANTED_LEVEL
+      : DEFAULT_WANTED_LEVEL;
+    const { activeMission, activeOutfitId } = getNodePresentation(
+      node, typeof save.activeOutfitId === 'string' ? save.activeOutfitId : null,
+    );
+    prepareNodeAssets(currentNodeId, node, graph);
     set({
       ...resetSceneState,
       currentNodeId,
@@ -128,6 +195,13 @@ export const useStoryStore = create<StoryStore>((set, get) => ({
       sanity: clampSanity(sanity, maxSanity),
       maxSanity,
       flags,
+      wantedLevel: clampWantedLevel(typeof wantedLevel === 'number' && Number.isFinite(wantedLevel)
+        ? wantedLevel
+        : defaultWantedLevel),
+      currency: typeof currency === 'number' && Number.isFinite(currency) ? currency : DEFAULT_CURRENCY,
+      activeMission,
+      activeOutfitId,
+      missionBanner: null,
       phase: node.type,
       hasSave: true,
       notification: null,
@@ -136,26 +210,20 @@ export const useStoryStore = create<StoryStore>((set, get) => ({
   },
 
   saveGame() {
-    const { currentNodeId, visitedNodes, inventory, sanity, maxSanity, flags } = get();
+    const { currentNodeId, visitedNodes, inventory, sanity, maxSanity, flags, wantedLevel, currency, activeOutfitId, hasSave } = get();
     const save: SaveState = {
-      currentNodeId, visitedNodes, inventory, sanity, maxSanity, flags, timestamp: Date.now(),
+      currentNodeId, visitedNodes, inventory, sanity, maxSanity, flags,
+      wantedLevel, currency, activeOutfitId, timestamp: Date.now(),
     };
-    try {
-      const storage = globalThis.localStorage;
-      if (!storage) return;
-      storage.setItem(SAVE_KEY, JSON.stringify(save));
-    } catch {
-      return;
+    const raw = JSON.stringify(save);
+    platformBridge.writeStorage(SAVE_KEY, raw);
+    if (!hasSave && platformBridge.readStorage(SAVE_KEY) === raw) {
+      set({ hasSave: true });
     }
-    set({ hasSave: true });
   },
 
   resetSave() {
-    try {
-      globalThis.localStorage?.removeItem(SAVE_KEY);
-    } catch {
-      // The session remains playable when browser storage is unavailable.
-    }
+    platformBridge.removeStorage(SAVE_KEY);
     set({ hasSave: false });
   },
 
@@ -170,15 +238,23 @@ export const useStoryStore = create<StoryStore>((set, get) => ({
   },
 
   goToNode(nodeId, opts) {
-    const { graph, visitedNodes, sanity, maxSanity, saveGame } = get();
+    const {
+      graph, visitedNodes, sanity, maxSanity, wantedLevel, currency, missionBanner,
+      activeOutfitId: previousOutfitId, saveGame,
+    } = get();
     const node = getNode(graph, nodeId);
     if (!node) return;
-    assetPreloader.releaseUnusedAssets(nodeId, node.preloadNext);
+    const { activeMission, activeOutfitId, completeMission } = getNodePresentation(node, previousOutfitId);
+    prepareNodeAssets(nodeId, node, graph);
     set({
       ...resetSceneState,
       currentNodeId: nodeId,
       visitedNodes: visitedNodes.includes(nodeId) ? visitedNodes : [...visitedNodes, nodeId],
       sanity: clampSanity(sanity + (node.type === 'video' ? node.sanityDelta ?? 0 : 0), maxSanity),
+      ...getArrivalStats(node, wantedLevel, currency),
+      activeMission,
+      activeOutfitId,
+      missionBanner: completeMission ?? missionBanner,
       phase: opts?.useDissolve && node.type === 'explore_3d' ? 'transition' : node.type,
       lastVideoFrameDataUrl: opts?.captureFrame ?? null,
     });
@@ -248,6 +324,58 @@ export const useStoryStore = create<StoryStore>((set, get) => ({
     });
     if (nextNode) goToNode(nextNode);
     else saveGame();
+  },
+
+  interactVideoHotspot(hotspotId) {
+    const {
+      graph, phase, inventory, sanity, maxSanity, wantedLevel, currency,
+      getCurrentNode, getItemInfo, goToNode, saveGame,
+    } = get();
+    const node = getCurrentNode();
+    if (phase !== 'interactive_video' || node?.type !== 'interactive_video') return;
+    const hotspot = node.hotspots.find(({ id }) => id === hotspotId);
+    if (!hotspot) return;
+    const { requiredItem, grantItem, sanityDelta, wantedDelta, currencyDelta, openWardrobe, completeMission, nextNode } = hotspot;
+    if (requiredItem && !inventory.includes(requiredItem)) {
+      set({ notification: `需要 ${getItemInfo(requiredItem)?.name ?? requiredItem}` });
+      return;
+    }
+    if (nextNode && !getNode(graph, nextNode)) return;
+
+    const acquired = grantItem && !inventory.includes(grantItem) ? grantItem : undefined;
+    set({
+      sanity: clampSanity(sanity + (sanityDelta ?? 0), maxSanity),
+      wantedLevel: clampWantedLevel(wantedLevel + (wantedDelta ?? 0)),
+      currency: currency + (currencyDelta ?? 0),
+      ...(acquired && {
+        inventory: [...inventory, acquired],
+        notification: `获得 ${getItemInfo(acquired)?.name ?? acquired}`,
+      }),
+      ...(openWardrobe && { wardrobeOpen: true }),
+      ...(completeMission && { activeMission: null, missionBanner: completeMission }),
+    });
+    platformBridge.hapticFeedback('medium');
+    if (nextNode) goToNode(nextNode);
+    else saveGame();
+  },
+
+  selectOutfit(outfitId) {
+    const { phase, getCurrentNode, saveGame } = get();
+    const node = getCurrentNode();
+    if (phase !== 'interactive_video' || node?.type !== 'interactive_video') return;
+    const outfit = node.outfits?.find(({ id }) => id === outfitId);
+    if (!outfit || outfit.owned === false) return;
+    set({ activeOutfitId: outfitId, notification: `已更换行装 · ${outfit.label}` });
+    platformBridge.hapticFeedback('light');
+    saveGame();
+  },
+
+  toggleWardrobe(open) {
+    set(({ wardrobeOpen }) => ({ wardrobeOpen: open ?? !wardrobeOpen }));
+  },
+
+  dismissMissionBanner() {
+    set({ missionBanner: null });
   },
 
   openInspect(itemId) {
