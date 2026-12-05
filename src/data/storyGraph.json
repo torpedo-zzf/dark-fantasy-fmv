@@ -21,23 +21,6 @@
       "type": "video",
       "title": "沉没圣堂的守夜人",
       "videoSrc": "/videos/intro_opening_cutscene.mp4",
-      "subtitles": [
-        {
-          "start": 0.4,
-          "end": 3.1,
-          "text": "暴雨吞没了旧圣堂的钟声……"
-        },
-        {
-          "start": 3.4,
-          "end": 6.5,
-          "text": "守夜人的提灯，是深渊里最后的火种。"
-        },
-        {
-          "start": 6.9,
-          "end": 9.8,
-          "text": "祭坛上的符文断剑，仍在低语。"
-        }
-      ],
       "preloadNext": [
         "node_02_sanctuary_hub"
       ],
@@ -110,17 +93,17 @@
           "icon": "pin",
           "x": 24,
           "y": 52,
-          "label": "开启圣堂暗门",
+          "label": "直面守墓大祭司 · 开启暗门",
           "grantItem": "rune_sword",
-          "completeMission": "任务完成 · 暗门已启",
+          "completeMission": "对峙触发 · 余烬审问",
           "wantedDelta": 2,
           "currencyDelta": 5000,
-          "nextNode": "node_03_secret_door_video"
+          "nextNode": "node_02b_priest_confrontation"
         }
       ],
       "preloadNext": [
         "node_02_altar_explore",
-        "node_03_secret_door_video"
+        "node_02b_priest_confrontation"
       ]
     },
     "node_02_altar_explore": {
@@ -150,7 +133,7 @@
             0.0
           ],
           "grantItem": "rune_sword",
-          "nextNode": "node_03_secret_door_video"
+          "nextNode": "node_02b_priest_confrontation"
         },
         {
           "id": "hs_ash_medallion",
@@ -167,7 +150,40 @@
         }
       ],
       "preloadNext": [
-        "node_03_secret_door_video"
+        "node_02b_priest_confrontation"
+      ]
+    },
+    "node_02b_priest_confrontation": {
+      "type": "video",
+      "title": "余烬审问 · 守墓大祭司的对峙",
+      "videoSrc": "/videos/priest_confrontation.mp4",
+      "subtitles": [
+        {
+          "start": 0.4,
+          "end": 4.7,
+          "text": "守墓大祭司：守夜人……拔出那把剑，深渊的火就会吞没整座圣堂。"
+        },
+        {
+          "start": 5.0,
+          "end": 9.7,
+          "text": "守夜人：如果连余火都熄灭了，圣堂又何必存在？"
+        }
+      ],
+      "preloadNext": [
+        "node_03_secret_door_video",
+        "node_05_retreat_ending"
+      ],
+      "choices": [
+        {
+          "id": "defy_priest_pull_sword",
+          "label": "无视大祭司警告，拔出符文断剑",
+          "nextNode": "node_03_secret_door_video"
+        },
+        {
+          "id": "heed_priest_retreat",
+          "label": "遵从警告，转身退出圣堂",
+          "nextNode": "node_05_retreat_ending"
+        }
       ]
     },
     "node_03_secret_door_video": {
@@ -213,30 +229,13 @@
           "start": 0.8,
           "end": 4.5,
           "text": "灰烬未熄，圣堂深处的余火仍在等待。"
-        },
-        {
-          "start": 5.3,
-          "end": 9.6,
-          "text": "这一次，由守夜人亲自踏入深渊。"
         }
       ]
     },
     "node_05_retreat_ending": {
       "type": "video",
       "title": "结局 · 带走断剑的人",
-      "videoSrc": "/videos/retreat_ending.mp4",
-      "subtitles": [
-        {
-          "start": 0.8,
-          "end": 4.3,
-          "text": "有些门，不该在今夜被推开。"
-        },
-        {
-          "start": 5.3,
-          "end": 9.6,
-          "text": "带着断剑离开，至少今夜，圣堂归于沉寂。"
-        }
-      ]
+      "videoSrc": "/videos/retreat_ending.mp4"
     }
   }
 }

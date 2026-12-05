@@ -51,14 +51,15 @@ export default function App() {
 
   const [audioMuted, setAudioMuted] = useState(false);
 
-  // Sync procedural sanctuary ambient drone: active only in 3D exploration (interactive_video uses native H3 rain/fire audio)
+  // Sync Suno orchestral BGM across gameplay & cutscenes (automatically ducks softly under cutscene dialogue/SFX)
   useEffect(() => {
-    if (phase === 'explore_3d' || phase === 'transition') {
-      sanctuaryAudio.start();
-      sanctuaryAudio.setMuted(audioMuted);
-    } else {
+    if (phase === 'title') {
       sanctuaryAudio.setMuted(true);
+      return;
     }
+    sanctuaryAudio.start();
+    sanctuaryAudio.setDucked(phase === 'video');
+    sanctuaryAudio.setMuted(audioMuted);
   }, [phase, audioMuted]);
 
   const currentNode = getCurrentNode();
