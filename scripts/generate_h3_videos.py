@@ -76,6 +76,22 @@ CLIPS = (
         "subtle draft gently stirs the Nightwatch woman's dark bob hair, fur-trimmed collar, and weathered leather "
         "travel mantle as she breathes calmly, faint glowing embers drift off the runed greatsword on the right altar.",
     ),
+    Clip(
+        filename="altar_closeup_loop.mp4",
+        first_frame="kf_05_altar_closeup.png",
+        prompt=(
+            "Locked static camera, seamless ambient idle loop close-up of a weathered carved Gothic basalt altar "
+            "inside a rain-slicked sunken cathedral: warm molten-amber runes pulse softly along the single "
+            "embedded obsidian-iron greatsword in the center fissure, tiny glowing ember sparks and delicate "
+            "incense smoke drift gently upward, clusters of beeswax candles flicker warmly on both sides, subtle "
+            "rain falls through cold blue-silver stained-glass volumetric mist in the dark background, damp "
+            "rainwater glints on the wet stone and the tarnished bronze medallion resting in the ash mound on "
+            "the left. Strictly static camera, strictly only one greatsword, atmospheric cathedral rain and "
+            "quiet fire crackle."
+        ),
+        loop=True,
+        duration=5,
+    ),
 )
 
 HUB_FRAME = "kf_01_sanctuary_hub_cloak.png"

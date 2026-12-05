@@ -85,7 +85,7 @@
           "icon": "inspect",
           "x": 91,
           "y": 36,
-          "label": "近距检视祭坛断剑 (3D)",
+          "label": "近距检视祭坛断剑",
           "nextNode": "node_02_altar_explore"
         },
         {
@@ -107,50 +107,48 @@
       ]
     },
     "node_02_altar_explore": {
-      "type": "explore_3d",
-      "title": "调查破败祭坛",
-      "modelSrc": "/models/tripo_cursed_sword.glb",
-      "cameraPreset": {
-        "position": [
-          0,
-          1.6,
-          3.2
-        ],
-        "target": [
-          0,
-          1.0,
-          0
-        ],
-        "fov": 35
-      },
+      "type": "interactive_video",
+      "title": "近距检视 · 破败祭坛",
+      "missionTitle": "Altar Inspection",
+      "missionObjective": "近距查探祭坛断剑与香灰徽章，或返回广场",
+      "videoSrc": "/videos/altar_closeup_loop.mp4",
+      "loop": true,
       "hotspots": [
         {
           "id": "hs_broken_sword",
+          "icon": "pin",
+          "x": 50,
+          "y": 42,
           "label": "拔出祭坛上的符文断剑",
-          "position": [
-            0.1,
-            1.1,
-            0.0
-          ],
           "grantItem": "rune_sword",
+          "completeMission": "对峙触发 · 余烬审问",
+          "wantedDelta": 2,
+          "currencyDelta": 5000,
           "nextNode": "node_02b_priest_confrontation"
         },
         {
           "id": "hs_ash_medallion",
+          "icon": "question",
+          "x": 26,
+          "y": 63,
           "label": "翻检香灰中的徽章",
-          "description": "香灰下露出一角刻有纹路的青铜。",
-          "position": [
-            -0.55,
-            0.95,
-            0.15
-          ],
           "grantItem": "ash_medallion",
           "sanityDelta": -10,
-          "inspectModelSrc": "/models/ash_medallion.glb"
+          "currencyDelta": 1200,
+          "wantedDelta": 1
+        },
+        {
+          "id": "hs_back_to_hub",
+          "icon": "inspect",
+          "x": 12,
+          "y": 84,
+          "label": "返回守夜人广场",
+          "nextNode": "node_02_sanctuary_hub"
         }
       ],
       "preloadNext": [
-        "node_02b_priest_confrontation"
+        "node_02b_priest_confrontation",
+        "node_02_sanctuary_hub"
       ]
     },
     "node_02b_priest_confrontation": {
