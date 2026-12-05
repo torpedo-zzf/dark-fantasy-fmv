@@ -207,12 +207,36 @@
     "node_04_below_ending": {
       "type": "video",
       "title": "结局 · 地底余火",
-      "videoSrc": "/videos/below_ending.mp4"
+      "videoSrc": "/videos/below_ending.mp4",
+      "subtitles": [
+        {
+          "start": 0.8,
+          "end": 4.5,
+          "text": "灰烬未熄，圣堂深处的余火仍在等待。"
+        },
+        {
+          "start": 5.3,
+          "end": 9.6,
+          "text": "这一次，由守夜人亲自踏入深渊。"
+        }
+      ]
     },
     "node_05_retreat_ending": {
       "type": "video",
       "title": "结局 · 带走断剑的人",
-      "videoSrc": "/videos/retreat_ending.mp4"
+      "videoSrc": "/videos/retreat_ending.mp4",
+      "subtitles": [
+        {
+          "start": 0.8,
+          "end": 4.3,
+          "text": "有些门，不该在今夜被推开。"
+        },
+        {
+          "start": 5.3,
+          "end": 9.6,
+          "text": "带着断剑离开，至少今夜，圣堂归于沉寂。"
+        }
+      ]
     }
   }
 }
