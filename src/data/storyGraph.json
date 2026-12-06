@@ -21,6 +21,23 @@
       "type": "video",
       "title": "沉没圣堂的守夜人",
       "videoSrc": "/videos/intro_opening_cutscene.mp4",
+      "subtitles": [
+        {
+          "start": 0.4,
+          "end": 3.4,
+          "text": "暴雨吞没了旧圣堂的钟声。"
+        },
+        {
+          "start": 3.6,
+          "end": 6.6,
+          "text": "守夜人的提灯，是深渊里最后的火种。"
+        },
+        {
+          "start": 6.8,
+          "end": 9.8,
+          "text": "祭坛上的符文断剑，仍在低语。"
+        }
+      ],
       "preloadNext": [
         "node_02_sanctuary_hub"
       ],
@@ -190,13 +207,13 @@
       "videoSrc": "/videos/secret_door_awakening.mp4",
       "subtitles": [
         {
-          "start": 4.8,
-          "end": 6.7,
+          "start": 3.8,
+          "end": 5.7,
           "text": "封印松动了——"
         },
         {
-          "start": 7.0,
-          "end": 9.8,
+          "start": 6.0,
+          "end": 8.8,
           "text": "断剑离石，沉没之门终将苏醒。"
         }
       ],
@@ -225,15 +242,32 @@
       "subtitles": [
         {
           "start": 0.8,
-          "end": 4.5,
+          "end": 4.8,
           "text": "灰烬未熄，圣堂深处的余火仍在等待。"
+        },
+        {
+          "start": 5.2,
+          "end": 9.6,
+          "text": "这一次，由守夜人亲自踏入深渊。"
         }
       ]
     },
     "node_05_retreat_ending": {
       "type": "video",
       "title": "结局 · 带走断剑的人",
-      "videoSrc": "/videos/retreat_ending.mp4"
+      "videoSrc": "/videos/retreat_ending.mp4",
+      "subtitles": [
+        {
+          "start": 0.5,
+          "end": 3.8,
+          "text": "有些门，不该在今夜被推开。"
+        },
+        {
+          "start": 4.0,
+          "end": 8.6,
+          "text": "带着断剑离开，至少今夜，圣堂归于沉寂。"
+        }
+      ]
     }
   }
 }
