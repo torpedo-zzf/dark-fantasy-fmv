@@ -39,8 +39,9 @@ export const InteractiveVideoStage: React.FC<InteractiveVideoStageProps> = ({
   );
 
   const desiredRawSrc = activeOutfit?.videoSrc ?? node.videoSrc;
-  const desiredSrc = resolveAssetUrl(
-    assetPreloader.getPreloadedVideoUrl(desiredRawSrc)
+  const desiredSrc = useMemo(
+    () => resolveAssetUrl(assetPreloader.getPreloadedVideoUrl(desiredRawSrc)),
+    [desiredRawSrc]
   );
 
   // Double-buffer A/B slots

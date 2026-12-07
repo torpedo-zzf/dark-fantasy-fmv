@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { FastForward, Film, Lock, Play, Volume2, VolumeX } from 'lucide-react';
 import type { InventoryItem, VideoNode } from '../core/types';
 import { assetPreloader } from '../core/AssetPreloader';
@@ -36,8 +36,10 @@ export const VideoStage: React.FC<VideoStageProps> = ({
   const [showChoices, setShowChoices] = useState(false);
   const [needsManualPlay, setNeedsManualPlay] = useState(false);
 
-  const resolvedSrc = resolveAssetUrl(
-    assetPreloader.getPreloadedVideoUrl(node.videoSrc)
+  // Lock the resolved source per nodeId so late-arriving preloader blob URLs never restart playback mid-video
+  const resolvedSrc = useMemo(
+    () => resolveAssetUrl(assetPreloader.getPreloadedVideoUrl(node.videoSrc)),
+    [nodeId, node.videoSrc]
   );
 
   // Reset state whenever node changes
@@ -74,7 +76,7 @@ export const VideoStage: React.FC<VideoStageProps> = ({
     onEnded(frame);
   }, [captureCurrentFrame, node.choices, onEnded]);
 
-  // Autoplay attempt for real video
+  // Autoplay attempt for real video (runs once per node mount)
   useEffect(() => {
     if (videoError) return;
     const video = videoRef.current;
@@ -87,6 +89,9 @@ export const VideoStage: React.FC<VideoStageProps> = ({
         setNeedsManualPlay(true);
       });
     }
+    return () => {
+      video.pause();
+    };
   }, [nodeId, resolvedSrc, videoError]);
 
   // Simulated cinema reel fallback when `.mp4` hasn't been placed in `public/videos/` yet
@@ -141,6 +146,7 @@ export const VideoStage: React.FC<VideoStageProps> = ({
     <div className="df-video-stage">
       {!videoError ? (
         <video
+          key={nodeId}
           ref={videoRef}
           src={resolvedSrc}
           className="df-video-element"

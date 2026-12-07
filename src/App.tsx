@@ -193,6 +193,7 @@ export default function App() {
       {/* Pre-rendered FMV Cutscene Stage */}
       {currentNode.type === 'video' && phase === 'video' && (
         <VideoStage
+          key={currentNodeId}
           nodeId={currentNodeId}
           node={currentNode}
           sanity={sanity}
