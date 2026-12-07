@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { FastForward, Film, Lock, Play } from 'lucide-react';
-import type { VideoNode } from '../core/types';
+import { FastForward, Film, Lock, Play, Volume2, VolumeX } from 'lucide-react';
+import type { InventoryItem, VideoNode } from '../core/types';
 import { assetPreloader } from '../core/AssetPreloader';
 import { resolveAssetUrl } from '../scene/gltfLoader';
 
@@ -9,6 +9,9 @@ interface VideoStageProps {
   node: VideoNode;
   sanity: number;
   inventory: string[];
+  audioMuted?: boolean;
+  onToggleAudio?: () => void;
+  getItemInfo?: (id: string) => InventoryItem | undefined;
   onProgress: (progress01: number) => void;
   onEnded: (lastFrameDataUrl?: string | null) => void;
   onSelectChoice: (choiceId: string) => void;
@@ -19,6 +22,9 @@ export const VideoStage: React.FC<VideoStageProps> = ({
   node,
   sanity,
   inventory,
+  audioMuted = false,
+  onToggleAudio,
+  getItemInfo,
   onProgress,
   onEnded,
   onSelectChoice,
@@ -119,6 +125,18 @@ export const VideoStage: React.FC<VideoStageProps> = ({
     (cue) => currentTime >= cue.start && currentTime <= cue.end
   );
 
+  const parsedSubtitle = (() => {
+    if (!activeSubtitle) return null;
+    const sepIdx = activeSubtitle.text.indexOf('：');
+    if (sepIdx > 0 && sepIdx <= 10) {
+      return {
+        speaker: activeSubtitle.text.slice(0, sepIdx + 1),
+        body: activeSubtitle.text.slice(sepIdx + 1),
+      };
+    }
+    return { speaker: '', body: activeSubtitle.text };
+  })();
+
   return (
     <div className="df-video-stage">
       {!videoError ? (
@@ -126,6 +144,7 @@ export const VideoStage: React.FC<VideoStageProps> = ({
           ref={videoRef}
           src={resolvedSrc}
           className="df-video-element"
+          muted={audioMuted}
           playsInline
           crossOrigin="anonymous"
           onTimeUpdate={handleTimeUpdate}
@@ -207,19 +226,38 @@ export const VideoStage: React.FC<VideoStageProps> = ({
               <span className="df-kicker">CINEMATIC CUTSCENE</span>
               <strong>{node.title}</strong>
             </div>
-            <button
-              type="button"
-              className="df-ghost-btn"
-              onClick={handleFinish}
-            >
-              <FastForward size={14} />
-              <span>跳过</span>
-            </button>
+            <div className="df-cinema-actions">
+              {onToggleAudio && (
+                <button
+                  type="button"
+                  className="df-ghost-btn"
+                  onClick={onToggleAudio}
+                  title={audioMuted ? '取消静音' : '静音'}
+                >
+                  {audioMuted ? <VolumeX size={14} /> : <Volume2 size={14} />}
+                </button>
+              )}
+              <button
+                type="button"
+                className="df-ghost-btn"
+                onClick={handleFinish}
+              >
+                <FastForward size={14} />
+                <span>跳过</span>
+              </button>
+            </div>
           </div>
 
-          {activeSubtitle && (
-            <div className="df-cinema-subtitle" role="status">
-              {activeSubtitle.text}
+          {parsedSubtitle && activeSubtitle && (
+            <div
+              key={`${nodeId}-${activeSubtitle.start}`}
+              className="df-cinema-subtitle"
+              role="status"
+            >
+              {parsedSubtitle.speaker && (
+                <span className="df-sub-speaker">{parsedSubtitle.speaker}</span>
+              )}
+              <span className="df-sub-body">{parsedSubtitle.body}</span>
             </div>
           )}
         </>
@@ -251,7 +289,9 @@ export const VideoStage: React.FC<VideoStageProps> = ({
                     <span className="df-choice-text">{choice.label}</span>
                     {missingItem && (
                       <span className="df-choice-req">
-                        <Lock size={12} /> 需圣物: {choice.requiredItem}
+                        <Lock size={12} /> 需圣物:{' '}
+                        {getItemInfo?.(choice.requiredItem!)?.name ??
+                          choice.requiredItem}
                       </span>
                     )}
                     {lowSanity && (

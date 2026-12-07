@@ -14,6 +14,34 @@ class SanctuaryAmbientAudio {
   private scoreAvailable = true;
   private muted = false;
   private ducked = false;
+  private fadeRafId = 0;
+
+  private rampScoreVolume(target: number, durationMs: number): void {
+    const el = this.scoreEl;
+    if (!el) return;
+    if (this.fadeRafId) {
+      cancelAnimationFrame(this.fadeRafId);
+      this.fadeRafId = 0;
+    }
+    const startVol = el.volume;
+    const clampedTarget = Math.max(0, Math.min(1, target));
+    if (Math.abs(startVol - clampedTarget) < 0.005 || durationMs <= 0) {
+      el.volume = clampedTarget;
+      return;
+    }
+    const startTime = performance.now();
+    const step = (now: number) => {
+      const t = Math.min(1, (now - startTime) / durationMs);
+      const eased = t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2;
+      el.volume = startVol + (clampedTarget - startVol) * eased;
+      if (t < 1) {
+        this.fadeRafId = requestAnimationFrame(step);
+      } else {
+        this.fadeRafId = 0;
+      }
+    };
+    this.fadeRafId = requestAnimationFrame(step);
+  }
 
   private ensureContext(): AudioContext | null {
     if (typeof window === 'undefined') return null;
@@ -62,12 +90,15 @@ class SanctuaryAmbientAudio {
   private syncVolume(): void {
     if (this.scoreEl) {
       this.scoreEl.muted = this.muted;
-      this.scoreEl.volume = this.muted ? 0 : this.ducked ? 0.22 : 0.38;
+      // Cutscenes carry their own voice-ducked BGM track: smoothly fade ambient BGM to 0 during cutscenes
+      const targetVol = this.muted || this.ducked ? 0 : 0.36;
+      const durationMs = this.muted ? 120 : this.ducked ? 420 : 680;
+      this.rampScoreVolume(targetVol, durationMs);
     }
     if (this.ctx && this.masterGain) {
       const target =
-        this.muted || this.scoreAvailable ? 0 : this.ducked ? 0.08 : 0.16;
-      this.masterGain.gain.setTargetAtTime(target, this.ctx.currentTime, 0.18);
+        this.muted || this.scoreAvailable || this.ducked ? 0 : 0.16;
+      this.masterGain.gain.setTargetAtTime(target, this.ctx.currentTime, 0.22);
     }
   }
 

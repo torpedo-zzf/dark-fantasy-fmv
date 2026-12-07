@@ -50,8 +50,33 @@ export default function App() {
   } = useStoryStore();
 
   const [audioMuted, setAudioMuted] = useState(false);
+  const [unlockedEndings, setUnlockedEndings] = useState<string[]>(() => {
+    try {
+      const raw = localStorage.getItem('df_ch1_unlocked_endings');
+      const parsed = raw ? JSON.parse(raw) : [];
+      return Array.isArray(parsed) ? parsed : [];
+    } catch {
+      return [];
+    }
+  });
 
-  // Sync Suno orchestral BGM across gameplay & cutscenes (automatically ducks softly under cutscene dialogue/SFX)
+  // Record reached Chapter 1 endings for the ending gallery
+  useEffect(() => {
+    if (phase === 'ending' && currentNodeId) {
+      setUnlockedEndings((prev) => {
+        if (prev.includes(currentNodeId)) return prev;
+        const next = [...prev, currentNodeId];
+        try {
+          localStorage.setItem('df_ch1_unlocked_endings', JSON.stringify(next));
+        } catch {
+          // ignore storage quota errors
+        }
+        return next;
+      });
+    }
+  }, [phase, currentNodeId]);
+
+  // Sync Suno orchestral BGM across gameplay & cutscenes (smoothly fades to 0 during cutscenes that carry baked-in BGM)
   useEffect(() => {
     if (phase === 'title') {
       sanctuaryAudio.setMuted(true);
@@ -117,6 +142,9 @@ export default function App() {
   if (phase === 'ending' || !currentNode) {
     return (
       <EndingScreen
+        endingNodeId={currentNodeId}
+        endingTitle={currentNode?.title}
+        unlockedEndings={unlockedEndings}
         sanity={sanity}
         maxSanity={maxSanity}
         inventory={inventory}
@@ -169,11 +197,21 @@ export default function App() {
           node={currentNode}
           sanity={sanity}
           inventory={inventory}
+          audioMuted={audioMuted}
+          onToggleAudio={() => setAudioMuted((prev) => !prev)}
+          getItemInfo={getItemInfo}
           onProgress={onVideoProgress}
           onEnded={onVideoEnded}
           onSelectChoice={selectVideoChoice}
         />
       )}
+
+      {/* Subtle cinema crossfade curtain on node/phase changes */}
+      <div
+        key={`curtain-${currentNodeId}-${phase}`}
+        className="df-stage-curtain"
+        aria-hidden="true"
+      />
 
       {/* Seamless GLSL Video Last-Frame -> 3D Dissolve Shader Overlay */}
       {phase === 'transition' && (

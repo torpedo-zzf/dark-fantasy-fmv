@@ -1569,26 +1569,102 @@ body,
   pointer-events: auto;
 }
 
+.df-cinema-actions {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
 .df-cinema-subtitle {
   position: fixed;
   left: 50%;
   bottom: calc(2.1rem + env(safe-area-inset-bottom, 0px));
   transform: translateX(-50%);
   z-index: 15;
-  max-width: min(86vw, 760px);
+  max-width: min(88vw, 860px);
+  padding: 0.35rem 1.25rem;
+  border-radius: 4px;
+  background: linear-gradient(
+    90deg,
+    rgba(6, 7, 10, 0) 0%,
+    rgba(6, 7, 10, 0.56) 14%,
+    rgba(6, 7, 10, 0.56) 86%,
+    rgba(6, 7, 10, 0) 100%
+  );
   text-align: center;
-  font-size: clamp(1rem, 2.3vw, 1.38rem);
+  font-family: 'Songti SC', 'Noto Serif SC', 'STSong', 'PingFang SC', Georgia, serif;
+  font-size: clamp(1.05rem, 2.3vw, 1.44rem);
   font-weight: 600;
   letter-spacing: 0.08em;
-  line-height: 1.5;
-  color: #ffffff;
+  line-height: 1.55;
+  color: #f2ece0;
   text-shadow:
     0 2px 6px rgba(0, 0, 0, 0.98),
     0 0 14px rgba(0, 0, 0, 0.95),
-    1px 1px 0 rgba(0, 0, 0, 0.9),
-    -1px -1px 0 rgba(0, 0, 0, 0.9);
+    1px 1px 0 rgba(0, 0, 0, 0.92),
+    -1px -1px 0 rgba(0, 0, 0, 0.92);
   pointer-events: none;
-  animation: df-sub-fade 0.25s ease-out;
+  animation: df-sub-fade 0.28s ease-out;
+}
+
+.df-sub-speaker {
+  color: #d8b46c;
+  font-weight: 700;
+}
+
+.df-sub-body {
+  color: #f2ece0;
+}
+
+.df-stage-curtain {
+  position: fixed;
+  inset: 0;
+  z-index: 28;
+  background: #050507;
+  pointer-events: none;
+  animation: df-curtain-reveal 0.45s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+@keyframes df-curtain-reveal {
+  0% {
+    opacity: 0.85;
+  }
+  100% {
+    opacity: 0;
+  }
+}
+
+.df-ending-gallery {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 0.65rem;
+  margin-top: 0.9rem;
+}
+
+.df-ending-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.42rem;
+  padding: 0.38rem 0.78rem;
+  border-radius: 3px;
+  font-size: 0.8rem;
+  letter-spacing: 0.05em;
+  border: 1px solid rgba(184, 148, 84, 0.22);
+  background: rgba(14, 15, 20, 0.65);
+  color: rgba(226, 217, 198, 0.45);
+}
+
+.df-ending-badge.is-unlocked {
+  border-color: rgba(216, 180, 108, 0.55);
+  color: #f2ece0;
+  background: rgba(34, 28, 18, 0.72);
+}
+
+.df-ending-badge.is-current {
+  border-color: #d8b46c;
+  color: #f6d99a;
+  box-shadow: 0 0 14px rgba(216, 180, 108, 0.22);
 }
 
 @keyframes df-sub-fade {
