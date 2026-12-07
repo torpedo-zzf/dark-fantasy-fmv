@@ -23,19 +23,14 @@
       "videoSrc": "/videos/intro_opening_cutscene.mp4",
       "subtitles": [
         {
-          "start": 0.4,
-          "end": 3.4,
-          "text": "暴雨吞没了旧圣堂的钟声。"
+          "start": 1.5,
+          "end": 4.0,
+          "text": "守夜人：暴雨吞没了旧圣堂的钟声。"
         },
         {
-          "start": 3.6,
-          "end": 6.6,
-          "text": "守夜人的提灯，是深渊里最后的火种。"
-        },
-        {
-          "start": 6.8,
-          "end": 9.8,
-          "text": "祭坛上的符文断剑，仍在低语。"
+          "start": 5.5,
+          "end": 9.7,
+          "text": "守夜人：提灯未熄，祭坛上的断剑仍在低语。"
         }
       ],
       "preloadNext": [
@@ -174,13 +169,13 @@
       "videoSrc": "/videos/priest_confrontation.mp4",
       "subtitles": [
         {
-          "start": 0.4,
-          "end": 4.7,
+          "start": 0.2,
+          "end": 5.65,
           "text": "守墓大祭司：守夜人……拔出那把剑，深渊的火就会吞没整座圣堂。"
         },
         {
-          "start": 5.0,
-          "end": 9.7,
+          "start": 6.15,
+          "end": 9.85,
           "text": "守夜人：如果连余火都熄灭了，圣堂又何必存在？"
         }
       ],
@@ -207,14 +202,14 @@
       "videoSrc": "/videos/secret_door_awakening.mp4",
       "subtitles": [
         {
-          "start": 3.8,
-          "end": 5.7,
-          "text": "封印松动了——"
+          "start": 3.6,
+          "end": 5.1,
+          "text": "守夜人：封印松动了——"
         },
         {
-          "start": 6.0,
-          "end": 8.8,
-          "text": "断剑离石，沉没之门终将苏醒。"
+          "start": 5.5,
+          "end": 9.5,
+          "text": "守夜人：断剑离石，沉没之门终将苏醒。"
         }
       ],
       "preloadNext": [
@@ -241,14 +236,14 @@
       "videoSrc": "/videos/below_ending.mp4",
       "subtitles": [
         {
-          "start": 0.8,
-          "end": 4.8,
-          "text": "灰烬未熄，圣堂深处的余火仍在等待。"
+          "start": 0.7,
+          "end": 4.45,
+          "text": "守夜人：灰烬未熄，圣堂深处的余火仍在等待。"
         },
         {
-          "start": 5.2,
-          "end": 9.6,
-          "text": "这一次，由守夜人亲自踏入深渊。"
+          "start": 5.1,
+          "end": 9.65,
+          "text": "守夜人：这一次，由守夜人亲自踏入深渊。"
         }
       ]
     },
@@ -258,14 +253,14 @@
       "videoSrc": "/videos/retreat_ending.mp4",
       "subtitles": [
         {
-          "start": 0.5,
-          "end": 3.8,
-          "text": "有些门，不该在今夜被推开。"
+          "start": 1.5,
+          "end": 4.25,
+          "text": "守夜人：有些门，不该在今夜被推开。"
         },
         {
-          "start": 4.0,
-          "end": 8.6,
-          "text": "带着断剑离开，至少今夜，圣堂归于沉寂。"
+          "start": 5.1,
+          "end": 9.75,
+          "text": "守夜人：带着断剑离开，至少今夜，圣堂归于沉寂。"
         }
       ]
     }
