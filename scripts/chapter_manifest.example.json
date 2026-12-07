@@ -1,0 +1,38 @@
+{
+  "chapter": "ch02",
+  "anchor_dir": "assets_raw/anchors",
+  "work_dir": "assets_raw/chapters/ch02",
+  "publish_dir": "public/videos/ch02",
+  "bgm": "public/audio/sanctuary_score.mp3",
+  "shots": [
+    {
+      "id": "ch02_bell_cutscene",
+      "node": "node_ch02_bell",
+      "type": "cutscene",
+      "duration": 10,
+      "prompt": "雨水穿过拱顶。镜头沿积水缓缓推进，守夜人举灯，大祭司从侧廊的阴影里回答。门内传来一声闷响。",
+      "anchors": [
+        {"role": "reference_image", "kind": "character", "file": "anchor_01_vigilant_sheet.jpg"},
+        {"role": "reference_image", "kind": "character", "file": "anchor_02_high_priest_sheet.jpg"},
+        {"role": "reference_image", "kind": "scene", "file": "anchor_scene_master_4view.jpg"},
+        {"role": "reference_image", "kind": "prop", "file": "anchor_prop_02_brass_lantern.png"}
+      ],
+      "dialogue": [
+        {"voice": "vigilant_b", "start": 0.5, "end": 4.5, "text": "谁敲响了沉钟？"},
+        {"voice": "high_priest", "start": 5, "end": 9.6, "text": "门下的人还醒着。"}
+      ]
+    },
+    {
+      "id": "ch02_altar_loop",
+      "node": "node_ch02_altar",
+      "type": "loop",
+      "duration": 5,
+      "prompt": "锁定祭坛近景，灯焰在潮湿石壁上轻轻晃动。可闻水滴与远处雨声。",
+      "anchors": [
+        {"role": "reference_image", "kind": "scene", "file": "anchor_scene_master_4view.jpg"},
+        {"role": "reference_image", "kind": "prop", "file": "anchor_prop_02_brass_lantern.png"}
+      ],
+      "dialogue": []
+    }
+  ]
+}

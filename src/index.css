@@ -797,7 +797,13 @@ body,
   position: relative;
   min-height: 360px;
   border-right: 1px solid var(--df-brass-dim);
-  background: #090a0e;
+  /* WebGL 首帧渲染前的暗黑径向渐变氛围底（与场景内背景色调一致） */
+  background: radial-gradient(
+    ellipse 78% 72% at 50% 40%,
+    #1b2132 0%,
+    #0c0e16 52%,
+    #040508 100%
+  );
   touch-action: none;
 }
 
