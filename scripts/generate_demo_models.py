@@ -1,12 +1,15 @@
-"""Generate the sanctuary altar and ash reliquary with Blender 5.2.
+"""Generate the sanctuary altar and chapter relics with Blender 5.2.
 
 Run with: blender -b --factory-startup --python-exit-code 1 \
     -P scripts/generate_demo_models.py -- assets_raw/tripo_models
+
+For the compressed lantern and staff only, pass: -- public/models --chapter-relics
 
 Blender +Z maps to glTF +Y, and the camera sees the Blender -Y face.
 """
 
 import argparse
+from contextlib import contextmanager
 from math import cos, pi, sin, sqrt
 from pathlib import Path
 import random
@@ -15,10 +18,11 @@ import sys
 import bmesh
 import bpy
 from mathutils import Matrix, Vector
+from mathutils.geometry import interpolate_bezier
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from demo_model_textures import ALTAR, RELIC, Atlas
+from demo_model_textures import ALTAR, CENSER, LANTERN, RELIC, Atlas
 
 
 TAU = 2 * pi
@@ -114,7 +118,7 @@ def lathe(atlas, name, section, surface, *, sides=24, flutes=0, closed=False,
     return profiles(atlas, name, rows, surface, closed=closed, transform=transform, chart=chart, smooth=smooth)
 
 
-def tube(atlas, name, path, radius, surface, *, sides=6, closed=False, transform=IDENTITY, smooth=True):
+def tube(atlas, name, path, radius, surface, *, sides=6, closed=False, transform=IDENTITY, smooth=True, guide_axis=None):
     """Sweep a faceted metal or stone molding along a planar or helical centerline."""
     path = [Vector(point) for point in path]
     rows = []
@@ -122,7 +126,7 @@ def tube(atlas, name, path, radius, surface, *, sides=6, closed=False, transform
         before = path[(i - 1) % len(path)] if i or closed else point
         after = path[(i + 1) % len(path)] if i + 1 < len(path) or closed else point
         tangent = (after - before).normalized()
-        guide = Vector((0, 0, 1)) if abs(tangent.z) < 0.92 else Vector((0, 1, 0))
+        guide = guide_axis or (Vector((0, 0, 1)) if abs(tangent.z) < 0.92 else Vector((0, 1, 0)))
         axis = tangent.cross(guide).normalized()
         if i and axis.dot(previous_axis) < 0:
             axis.negate()
@@ -477,8 +481,185 @@ def build_altar():
     greatsword(atlas)
 
 
+
+@contextmanager
+def assembly(name, pivot=(0, 0, 0)):
+    """Keep each independently animatable part in a single mesh, with a useful local origin."""
+    existing = set(bpy.context.scene.objects)
+    yield
+    parts = [obj for obj in bpy.context.scene.objects if obj not in existing]
+    bpy.ops.object.select_all(action="DESELECT")
+    for part in parts:
+        part.select_set(True)
+    root = parts[0]
+    bpy.context.view_layer.objects.active = root
+    bpy.ops.object.join()
+    root.name = root.data.name = name
+    root.location = pivot
+    root.data.transform(Matrix.Translation(-Vector(pivot)))
+
+
+def oval_link(atlas, name, center, across, along, wire, surface, segments=20):
+    center, across, along = map(Vector, (center, across, along))
+    path = [center + across * cos(a) + along * sin(a) for a in (TAU * i / segments for i in range(segments))]
+    return tube(atlas, name, path, wire, surface, sides=6, closed=True)
+
+
+def build_lantern():
+    atlas = Atlas("Salt-worn watch lantern", LANTERN)
+    bronze, gold, dark = "bronze", "bright_bronze", "black_bronze"
+    with assembly("Lantern_Frame"):
+        lathe(atlas, "Stepped hexagonal foot", [(0, .084), (.005, .097), (.012, .098), (.018, .089),
+              (.025, .084), (.040, .103), (.045, .114), (.055, .114), (.060, .104)], bronze, sides=6)
+        lathe(atlas, "Oil reservoir and wick collar", [(.057, .057), (.064, .062), (.071, .061),
+              (.085, .036), (.088, .030), (.096, .021), (.100, .021)], dark, sides=32, flutes=8)
+        lathe(atlas, "Hexagonal canopy", [(.240, .109), (.247, .117), (.254, .118), (.258, .111),
+              (.266, .098), (.281, .086), (.303, .064), (.320, .042), (.328, .040)], bronze, sides=6)
+        lathe(atlas, "Finial and vent collar", [(.321, .038), (.331, .040), (.335, .032),
+              (.343, .023), (.350, .024), (.355, .016), (.374, .006)], gold, sides=12, flutes=6)
+
+        for i in range(6):
+            angle = TAU * i / 6
+            corner = Matrix.Rotation(angle, 4, "Z") @ Matrix.Translation((.101, 0, 0))
+            lathe(atlas, "Buttressed corner mullion", [(.050, .011), (.065, .012), (.073, .009),
+                  (.080, .007), (.210, .006), (.222, .010), (.230, .013), (.246, .012)],
+                  bronze, sides=8, transform=corner)
+            tube(atlas, "Raised canopy seam", [(.114, 0, .251), (.095, 0, .268), (.066, 0, .304),
+                 (.037, 0, .327)], [.004, .0035, .003, .002], gold, transform=Matrix.Rotation(angle, 4, "Z"))
+            face = Matrix.Rotation(angle + pi / 6, 4, "Z")
+            # Two cusped lancets meet above the open light well in each bay.
+            for side in (-1, 1):
+                path = [(.087, side * y, z) for y, z in [
+                    (.051, .100), (.047, .142), (.042, .175), (.031, .193),
+                    (.022, .197), (.020, .192), (.017, .204), (.010, .217), (0, .229)]]
+                tube(atlas, "Cusped lancet molding", path, [.0045, .004, .0036, .0036,
+                     .0030, .0026, .0030, .0034, .004], gold, transform=face)
+            # A lozenge studs the tympanum between arch and cornice.
+            tube(atlas, "Crown lozenge", [(.087, 0, .221), (.087, .008, .233),
+                 (.087, 0, .244), (.087, -.008, .233)], .0024, gold, closed=True, transform=face)
+
+        oval_link(atlas, "Finial eye", (0, 0, .380), (0, .014, 0), (0, 0, .019), .0045, gold)
+
+    with assembly("Lantern_Handle", (0, 0, .394)):
+        oval_link(atlas, "Hammered carry ring", (0, 0, .433), (.050, 0, 0), (0, 0, .043),
+                  .006, bronze, segments=52)
+        path = [(.050 * cos(a), 0, .433 + .043 * sin(a)) for a in (pi * i / 28 for i in range(4, 25))]
+        tube(atlas, "Polished ring grip", path, .0072, gold, sides=10)
+
+    with assembly("Lantern_Flame", (0, 0, .099)):
+        # Twisting offsets keep the tapered tongue legible in profile and in rotation.
+        rings = [(.097, .007, 0), (.105, .017, 0), (.119, .022, -.002), (.136, .020, -.005),
+                 (.154, .013, -.003), (.173, .009, .003), (.190, .005, .011), (.209, .0007, .008)]
+        rows = [[(offset + radius * cos(a), radius * .83 * sin(a) + offset * .45, z)
+                 for a in (TAU * i / 16 for i in range(16))] for z, radius, offset in rings]
+        profiles(atlas, "Tidal wick flame", rows, "tide_flame", smooth=True)
+
+
+def build_staff():
+    atlas = Atlas("Thurible iron and hammered bronze", CENSER)
+    bronze, gold = "bronze", "bright_bronze"
+    shoulder_z = 1.39
+    center_x, center_z = .195, 1.365
+    with assembly("Staff_Crook"):
+        lathe(atlas, "Forged shaft", [(0, .009), (.018, .014), (.11, .017), (.14, .014),
+              (.84, .016), (1.14, .019), (1.33, .019), (1.39, .024)], "iron", sides=24, flutes=8)
+        for z, radius in [(.026, .016), (.098, .018), (.71, .020), (.910, .023),
+                          (1.19, .023), (1.32, .026), (1.37, .029)]:
+            lathe(atlas, "Turned staff collar", [(z, radius * .82), (z + .004, radius),
+                  (z + .01, radius), (z + .012, radius * .89), (z + .02, radius * .81)],
+                  gold, sides=24, flutes=8)
+        lathe(atlas, "Leather grip", [(.720, .017), (.730, .018), (.912, .020)], "leather", sides=20)
+        turns = [TAU * 9 * i / 240 for i in range(241)]
+        path = [((.018 + .002 * i / 240) * cos(a), (.018 + .002 * i / 240) * sin(a), .729 + .181 * i / 240)
+                for i, a in enumerate(turns)]
+        tube(atlas, "Spiral grip binding", path, .0025, bronze)
+
+        # A swept crozier grows out of the ferrule and tapers around the suspension eye.
+        curve = bpy.data.curves.new("Crozier pattern", "CURVE")
+        spline = curve.splines.new("BEZIER")
+        outline = [(0, shoulder_z, .023), (-.014, 1.49, .022), (-.021, 1.58, .021),
+                   (.017, 1.684, .020), (.095, 1.737, .018), (.118, 1.756, .014),
+                   (.155, 1.720, .014), (.204, 1.683, .013), (.221, 1.641, .011),
+                   (.211, 1.614, .010), (center_x, 1.606, .008)]
+        spline.bezier_points.add(len(outline) - 1)
+        for point, (x, z, _) in zip(spline.bezier_points, outline):
+            point.co = (x, 0, z)
+            point.handle_left_type = point.handle_right_type = "AUTO"
+        path, widths = [], []
+        for i, (p, q) in enumerate(zip(spline.bezier_points, list(spline.bezier_points)[1:])):
+            path.extend(interpolate_bezier(p.co, p.handle_right, q.handle_left, q.co, 8)[:-1])
+            widths.extend(outline[i][2] + (outline[i + 1][2] - outline[i][2]) * j / 7 for j in range(7))
+        path.append(spline.bezier_points[-1].co.copy())
+        widths.append(outline[-1][2])
+        tube(atlas, "Cast crook", path, widths, bronze, sides=12, guide_axis=Vector((0, 1, 0)))
+        for sign in (-1, 1):
+            tube(atlas, "Raised crook rib", [(p.x, sign * r * .91, p.z) for p, r in zip(path, widths)],
+                 [r * .20 for r in widths], gold, sides=6)
+        bpy.data.curves.remove(curve)
+        oval_link(atlas, "Hook eye", (center_x, 0, 1.600), (.012, 0, 0), (0, 0, .015), .0045, gold)
+        for sign in (-1, 1):
+            path = [(-.004, sign * .012, 1.410), (-.035, sign * .020, 1.473),
+                    (-.066, sign * .014, 1.505), (-.076, sign * .010, 1.550),
+                    (-.070, sign * .004, 1.566)]
+            tube(atlas, "Acanthus spur", path, [.013, .011, .013, .006, .001], bronze, sides=8)
+
+    with assembly("Censer_Chains", (center_x, 0, 1.588)):
+        for strand in range(3):
+            a = TAU * strand / 3 + pi / 6
+            direction = Vector((cos(a), sin(a), 0))
+            top = Vector((center_x, 0, 1.588)) + .003 * direction
+            base = Vector((center_x, 0, center_z + .045)) + .062 * direction
+            step = (base - top) / 14
+            tangent = Vector((-sin(a), cos(a), 0))
+            for link in range(15):
+                across = tangent if link % 2 else step.normalized().cross(tangent)
+                oval_link(atlas, "Interlocking chain", top + link * step, .0054 * across,
+                          .60 * step, .0017, gold, segments=14)
+
+    offset = Matrix.Translation((center_x, 0, center_z))
+    with assembly("Censer_Bowl", (center_x, 0, center_z)):
+        lathe(atlas, "Ash cup and pendant knop", [(-.111, .003), (-.102, .012), (-.095, .014),
+              (-.092, .010), (-.083, .018), (-.076, .037), (-.063, .056), (-.044, .070),
+              (-.039, .070), (-.039, .062), (-.048, .058)], bronze, sides=40, flutes=10, transform=offset)
+        lathe(atlas, "Pierced lid collar", [(.054, .060), (.058, .064), (.064, .059), (.069, .051),
+              (.071, .046), (.067, .045), (.060, .054)], gold, sides=40, closed=True, transform=offset)
+        lathe(atlas, "Thurible finial", [(.081, .022), (.086, .025), (.092, .017),
+              (.097, .012), (.100, .013), (.113, .003)], bronze, sides=20, transform=offset)
+        for i in range(10):
+            for sign in (-1, 1):
+                path = []
+                for j in range(21):
+                    t = j / 20
+                    angle = TAU * i / 10 + sign * .32 * sin(pi * t)
+                    z = -.046 + .132 * t
+                    r = .080 * sqrt(max(.02, 1 - (z / .090) ** 2))
+                    path.append((r * cos(angle), r * sin(angle), z))
+                tube(atlas, "Pierced ogee lattice", path, .0034, bronze, sides=6, transform=offset)
+        for z, radius in [(-.040, .071), (.002, .080)]:
+            oval_link(atlas, "Beaded belt", (center_x, 0, center_z + z), (radius, 0, 0),
+                      (0, radius, 0), .0034, gold, segments=64)
+        for i in range(3):
+            a = TAU * i / 3 + pi / 6
+            oval_link(atlas, "Chain lug", (center_x + .063 * cos(a), .063 * sin(a), center_z + .049),
+                      (-.008 * sin(a), .008 * cos(a), 0), (0, 0, .010), .003, bronze)
+
+    with assembly("Censer_Embers", (center_x, 0, center_z)):
+        for i, (x, y, z, radius) in enumerate([(-.016, .011, -.015, .034), (.018, -.008, -.024, .030),
+                                               (.006, -.019, .001, .023)]):
+            rows = []
+            for j, (height, width) in enumerate([(-.72, .48), (-.34, 1), (.35, .91), (.77, .47)]):
+                row = []
+                for k in range(9):
+                    a = TAU * (k + .33 * j) / 9 + i
+                    r = radius * width * (1 + .12 * sin(k * 5 + j))
+                    row.append((x + r * cos(a), y + r * sin(a), z + radius * height))
+                rows.append(row)
+            profiles(atlas, "Banked coal", rows, "coal", transform=offset)
+
+
 def bounds():
-    points = [vertex.co for obj in bpy.context.scene.objects if obj.type == "MESH" for vertex in obj.data.vertices]
+    bpy.context.view_layer.update()
+    points = [obj.matrix_world @ vertex.co for obj in bpy.context.scene.objects if obj.type == "MESH" for vertex in obj.data.vertices]
     return Vector([min(point[i] for point in points) for i in range(3)]), Vector([max(point[i] for point in points) for i in range(3)])
 
 
@@ -491,7 +672,7 @@ def build_medallion():
         obj.data.transform(Matrix.Translation(-center))
 
 
-def export_model(output, build):
+def export_model(output, build, *, web=False):
     bpy.ops.wm.read_factory_settings(use_empty=True)
     build()
     minimum, maximum = bounds()
@@ -503,15 +684,23 @@ def export_model(output, build):
     correct_pivot = (minimum + maximum).length < 0.002 if centered_relic else abs(minimum.z) < 0.002
     if not 0 < triangles < 30_000 or not correct_pivot:
         raise RuntimeError(f"{output.name}: invalid triangle budget or pivot: {triangles}, {minimum}, {maximum}")
-    bpy.ops.export_scene.gltf(filepath=str(output), export_format="GLB", export_animations=False, export_tangents=True)
+    compression = dict(export_draco_mesh_compression_enable=True, export_image_format="WEBP",
+                       export_image_quality=82) if web else {}
+    bpy.ops.export_scene.gltf(filepath=str(output), export_format="GLB", export_animations=False,
+                              export_tangents=True, **compression)
     print(f"{output.name}: {triangles:,} triangles, bounds {tuple(minimum)} to {tuple(maximum)}")
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("directory", type=Path)
+    parser.add_argument("--chapter-relics", action="store_true", help="Write the web-ready lantern and staff only")
     arguments = parser.parse_args(sys.argv[sys.argv.index("--") + 1:])
     directory = arguments.directory.resolve()
     directory.mkdir(parents=True, exist_ok=True)
-    export_model(directory / "tripo_cursed_sword.glb", build_altar)
-    export_model(directory / "ash_medallion.glb", build_medallion)
+    if arguments.chapter_relics:
+        export_model(directory / "brass_lantern.glb", build_lantern, web=True)
+        export_model(directory / "censer_staff.glb", build_staff, web=True)
+    else:
+        export_model(directory / "tripo_cursed_sword.glb", build_altar)
+        export_model(directory / "ash_medallion.glb", build_medallion)

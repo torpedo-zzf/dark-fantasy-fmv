@@ -13,7 +13,7 @@ import {
   OrbitControls,
 } from '@react-three/drei';
 import { Bloom, EffectComposer, Vignette } from '@react-three/postprocessing';
-import { X, Rotate3D } from 'lucide-react';
+import { BookOpen, Orbit, Rotate3D, RotateCcw, X } from 'lucide-react';
 import * as THREE from 'three';
 import type { InventoryItem } from '../core/types';
 import { assetPreloader } from '../core/AssetPreloader';
@@ -22,6 +22,8 @@ import { ProceduralRelicModel } from './ProceduralAltarFallback';
 import {
   ASH_PARTICLE_FRAGMENT,
   ASH_PARTICLE_VERTEX,
+  AURA_PARTICLE_FRAGMENT,
+  AURA_PARTICLE_VERTEX,
   RELIC_RIM_FRAGMENT_MAIN,
   RELIC_RIM_FRAGMENT_PARS,
   RELIC_RIM_VERTEX_MAIN,
@@ -31,16 +33,27 @@ import {
 interface ItemInspector3DProps {
   item: InventoryItem;
   onClose: () => void;
+  /** 打开「圣堂卷宗」的圣物图鉴页签，便于在检视器内直接切换圣物（可选） */
+  onOpenReliquary?: () => void;
 }
+
+type Vec3Tuple = [number, number, number];
 
 interface LoadedRelic {
   scene: THREE.Group;
-  /** 归一化后模型底部的世界高度，地面 / 符文阵 / 接触阴影都贴着它放置 */
+  /** 归一化后模型底部的世界高度，展台 / 符文阵 / 接触阴影都贴着它放置 */
   floorY: number;
+  /** 模型预留的特效挂点（归一化后的根空间坐标），没有预留时为 null */
+  anchor: THREE.Vector3 | null;
+  /** 带自发光贴图的 PBR 材质及其原始强度，用于火苗 / 炭火的摇曳 */
+  emissiveMaterials: Array<{
+    material: THREE.MeshStandardMaterial;
+    base: number;
+  }>;
 }
 
 /**
- * 氛围特效层（地面、符文阵、灰烬微粒）专用图层。
+ * 氛围特效层（地面、符文阵、灰烬微粒、挂点光效）专用图层。
  * 主相机同时渲染 0 / 1 两层，而 ContactShadows 的正交相机与聚光灯阴影相机只渲染 0 层，
  * 因此这些半透明特效不会被烘焙进接触阴影或阴影贴图。
  */
@@ -48,9 +61,16 @@ const FX_LAYER = 1;
 
 /** 圣物归一化后的最大边长（.glb 与程序化 fallback 共用） */
 const RELIC_FIT_SIZE = 1.6;
-const CAMERA_POSITION: [number, number, number] = [0, 0.85, 3.3];
-const ORBIT_TARGET: [number, number, number] = [0, -0.14, 0];
+const CAMERA_POSITION: Vec3Tuple = [0, 0.85, 3.3];
+const ORBIT_TARGET: Vec3Tuple = [0, -0.14, 0];
 const DEFAULT_FLOOR_Y = -0.9;
+
+/** 自动缓转角速度（OrbitControls：2.0 ≈ 30 秒一圈），0.9 ≈ 67 秒一圈 */
+const AUTO_ROTATE_SPEED = 0.9;
+/** 拖拽结束后延迟恢复自动缓转的时间 */
+const AUTO_ROTATE_RESUME_MS = 1400;
+/** 「重置视角」平滑复位的时长 */
+const VIEW_RESET_SECONDS = 0.7;
 
 /** 符文阵最外圈半径（世界单位） */
 const RUNE_RADIUS = 0.88;
@@ -60,19 +80,262 @@ const GROUND_RADIUS = 2.3;
 const ASH_RADIUS = 1.9;
 const ASH_HEIGHT = 2.6;
 
+/** 双层石质展台：圣物底部落在展台顶面，地面 / 符文阵整体下沉 DAIS_HEIGHT */
+const DAIS_HEIGHT = 0.08;
+const DAIS_TOP_RADIUS = 0.56;
+/** 展台顶面可用的最大底部半径：模型底部超出它（如断剑自带的大型祭坛）时不使用展台 */
+const DAIS_MAX_BASE_RADIUS = DAIS_TOP_RADIUS - 0.04;
+/** 测量模型底部水平半径时取样的高度范围（世界单位） */
+const BASE_SAMPLE_HEIGHT = 0.06;
+/**
+ * 接触阴影地面尺寸。保持常量：drei 的 ContactShadows 会在 scale 变化时重建渲染目标与网格，
+ * 而旧资源不会自动释放（见 RelicContactShadows）。
+ */
+const CONTACT_SHADOW_SCALE = 3.4;
+
+/** 挂点氛围光源规格 */
+interface AuraLightSpec {
+  color: string;
+  /** 可选：随时间混入的第二种颜色（提灯暖琥珀火芯里游走的幽蓝） */
+  mixColor?: string;
+  mix?: number;
+  mixSpeed?: number;
+  intensity: number;
+  distance: number;
+  /** 相对挂点的位置偏移（世界单位） */
+  offset: Vec3Tuple;
+  /** 0..1：强度随闪烁曲线起伏的幅度 */
+  flicker: number;
+  speed: number;
+  phase: number;
+}
+
+/** 挂点氛围微粒层规格（提灯火星 / 盐雾 / 香炉青烟） */
+interface AuraLayerSpec {
+  name: string;
+  count: number;
+  seed: number;
+  blending: THREE.Blending;
+  /** 生命速度范围（周期/秒） */
+  speed: [number, number];
+  /** 单个生命周期内上升的高度（世界单位） */
+  rise: number;
+  /** 绕竖轴盘旋的角速度（弧度/秒） */
+  spin: number;
+  /** 出生半径与生命周期末端的额外展开半径 */
+  radius: number;
+  spread: number;
+  /** 粒径（世界单位）与末端放大倍率 */
+  size: number;
+  sizeGrow: number;
+  /** 0..1：亮度闪烁幅度（火星） */
+  twinkle: number;
+  /** 高亮核心强度（> 0 时可被 Bloom 拾取） */
+  core: number;
+  opacity: number;
+  colorA: string;
+  colorB: string;
+  /** 相对挂点的起始高度偏移（世界单位） */
+  offsetY: number;
+}
+
+/** 每件圣物的边缘光 / 呼吸光色调与专属挂点特效 */
+interface RelicAuraProfile {
+  rimWarm: string;
+  rimCold: string;
+  rimPower: number;
+  rimStrength: number;
+  pulseColor: string;
+  pulseStrength: number;
+  /** 地面符文阵的色调 */
+  runeColor: string;
+  /** .glb 中预留的特效挂点节点名 */
+  anchorName?: string;
+  /** 挂点缺失（走程序化 fallback）时，相对归一化包围盒的兜底位置（0..1） */
+  fallbackAnchor?: Vec3Tuple;
+  /** 自发光贴图（火苗 / 炭火）的闪烁幅度与速度 */
+  emissive?: { amount: number; speed: number };
+  lights?: AuraLightSpec[];
+  layers?: AuraLayerSpec[];
+}
+
+const DEFAULT_AURA_PROFILE: RelicAuraProfile = {
+  rimWarm: '#d9b56c',
+  rimCold: '#7fa6de',
+  rimPower: 2.6,
+  rimStrength: 0.85,
+  pulseColor: '#e0a658',
+  pulseStrength: 0.26,
+  runeColor: '#c9973f',
+};
+
+const AURA_PROFILES: Record<string, RelicAuraProfile> = {
+  // 符文断剑：冷金菲涅尔 + 符文呼吸光
+  rune_sword: {
+    rimWarm: '#e2c27c',
+    rimCold: '#8fa9d2',
+    rimPower: 2.6,
+    rimStrength: 0.85,
+    pulseColor: '#e0a658',
+    pulseStrength: 0.26,
+    runeColor: '#c9973f',
+  },
+  // 灰烬徽章：苍蓝星纹呼吸光
+  ash_medallion: {
+    rimWarm: '#a9cdf5',
+    rimCold: '#5f93dc',
+    rimPower: 2.4,
+    rimStrength: 0.9,
+    pulseColor: '#7db4ff',
+    pulseStrength: 0.32,
+    runeColor: '#6f9fe0',
+  },
+  // 古铜提灯：幽蓝 / 暖琥珀混合摇曳火光 + 上升火星与盐雾
+  brass_lantern: {
+    rimWarm: '#f0b264',
+    rimCold: '#6aaef8',
+    rimPower: 2.4,
+    rimStrength: 0.8,
+    pulseColor: '#f0a04a',
+    pulseStrength: 0.2,
+    runeColor: '#d0a04c',
+    anchorName: 'Lantern_Flame',
+    fallbackAnchor: [0.5, 0.45, 0.5],
+    emissive: { amount: 0.42, speed: 8.5 },
+    lights: [
+      {
+        color: '#ffb066',
+        mixColor: '#6fb4ff',
+        mix: 0.45,
+        mixSpeed: 0.9,
+        intensity: 0.6,
+        distance: 2.8,
+        offset: [0, 0.17, 0],
+        flicker: 0.45,
+        speed: 7.3,
+        phase: 0,
+      },
+      {
+        color: '#6fb4ff',
+        intensity: 0.34,
+        distance: 3.2,
+        offset: [0, 0.3, 0],
+        flicker: 0.75,
+        speed: 1.7,
+        phase: 1.3,
+      },
+    ],
+    layers: [
+      {
+        name: 'lantern-sparks',
+        count: 140,
+        seed: 0x1a27e,
+        blending: THREE.AdditiveBlending,
+        speed: [0.16, 0.46],
+        rise: 1.1,
+        spin: 0.5,
+        radius: 0.03,
+        spread: 0.34,
+        size: 0.017,
+        sizeGrow: 0.5,
+        twinkle: 0.85,
+        core: 0.8,
+        opacity: 1,
+        colorA: '#ffb45a',
+        colorB: '#7fc0ff',
+        offsetY: 0.16,
+      },
+      {
+        name: 'lantern-salt-mist',
+        count: 48,
+        seed: 0x5a17,
+        blending: THREE.AdditiveBlending,
+        speed: [0.05, 0.12],
+        rise: 0.95,
+        spin: 0.25,
+        radius: 0.06,
+        spread: 0.3,
+        size: 0.075,
+        sizeGrow: 2.2,
+        twinkle: 0,
+        core: 0,
+        opacity: 0.1,
+        colorA: '#d6e4f4',
+        colorB: '#8fb2dc',
+        offsetY: 0.1,
+      },
+    ],
+  },
+  // 青铜香炉权杖：暗红微弱炭火 + 缓慢盘旋上升的半透明青烟
+  censer_staff: {
+    rimWarm: '#d2743e',
+    rimCold: '#7d9a94',
+    rimPower: 2.5,
+    rimStrength: 0.78,
+    pulseColor: '#b8381c',
+    pulseStrength: 0.2,
+    runeColor: '#b0683c',
+    anchorName: 'Censer_Embers',
+    fallbackAnchor: [0.55, 0.75, 0.5],
+    emissive: { amount: 0.3, speed: 1.5 },
+    lights: [
+      {
+        color: '#b3261a',
+        intensity: 0.2,
+        distance: 2.4,
+        offset: [0, 0.05, 0],
+        flicker: 0.3,
+        speed: 1.4,
+        phase: 0.4,
+      },
+    ],
+    layers: [
+      {
+        name: 'censer-smoke',
+        count: 96,
+        seed: 0xc35e,
+        blending: THREE.NormalBlending,
+        speed: [0.045, 0.1],
+        rise: 1.25,
+        spin: 0.75,
+        radius: 0.03,
+        spread: 0.2,
+        size: 0.1,
+        sizeGrow: 2.8,
+        twinkle: 0,
+        core: 0,
+        opacity: 0.28,
+        colorA: '#a9c2ba',
+        colorB: '#6f9089',
+        offsetY: 0.1,
+      },
+    ],
+  },
+};
+
+function getRelicAuraProfile(itemId: string): RelicAuraProfile {
+  return Object.hasOwn(AURA_PROFILES, itemId)
+    ? AURA_PROFILES[itemId]
+    : DEFAULT_AURA_PROFILE;
+}
+
+type RelicRimUniforms = ReturnType<typeof createRelicRimUniforms>;
+
 /**
  * 菲涅尔边缘光 + 呼吸自发光共享 uniform。
- * 所有被注入的材质引用同一批 `{ value }` 对象，由 RelicStage 每帧统一推进时间。
+ * 每件圣物一份：所有被注入的材质引用同一批 `{ value }` 对象，由 RelicStage 每帧统一推进时间。
  */
-const relicRimUniforms = {
-  uRelicTime: { value: 0 },
-  uRimWarm: { value: new THREE.Color('#d9b56c') },
-  uRimCold: { value: new THREE.Color('#7fa6de') },
-  uRimPower: { value: 2.6 },
-  uRimStrength: { value: 0.85 },
-  uPulseColor: { value: new THREE.Color('#e0a658') },
-  uPulseStrength: { value: 0.26 },
-};
+function createRelicRimUniforms(profile: RelicAuraProfile) {
+  return {
+    uRelicTime: { value: 0 },
+    uRimWarm: { value: new THREE.Color(profile.rimWarm) },
+    uRimCold: { value: new THREE.Color(profile.rimCold) },
+    uRimPower: { value: profile.rimPower },
+    uRimStrength: { value: profile.rimStrength },
+    uPulseColor: { value: new THREE.Color(profile.pulseColor) },
+    uPulseStrength: { value: profile.pulseStrength },
+  };
+}
 
 function useIsMobileViewport(): boolean {
   const [isMobile, setIsMobile] = useState(() =>
@@ -100,6 +363,17 @@ function mulberry32(seed: number): () => number {
     r ^= r + Math.imul(r ^ (r >>> 7), 61 | r);
     return ((r ^ (r >>> 14)) >>> 0) / 4294967296;
   };
+}
+
+/** 0..1 的平滑闪烁曲线（多频正弦叠加），用于火苗摇曳与炭火呼吸 */
+function flicker(t: number, speed: number, phase: number): number {
+  return (
+    0.5 +
+    0.5 *
+      (0.55 * Math.sin(t * speed + phase) +
+        0.3 * Math.sin(t * speed * 2.31 + phase * 1.7) +
+        0.15 * Math.sin(t * speed * 4.13 + phase * 0.6))
+  );
 }
 
 /** 暗黑径向渐变氛围底（屏幕空间背景），逐像素带抖动以避免暗部色带 */
@@ -341,6 +615,78 @@ function createAshParticles(count: number): {
   return { geometry, material };
 }
 
+/**
+ * 挂点氛围微粒层的 Geometry 与 ShaderMaterial。
+ * 轨迹完全在顶点着色器里由种子 + uniform 推出，CPU 端只存生命相位与随机种子。
+ */
+function createAuraLayer(
+  spec: AuraLayerSpec,
+  count: number
+): { spec: AuraLayerSpec; geometry: THREE.BufferGeometry; material: THREE.ShaderMaterial } {
+  const positions = new Float32Array(count * 3);
+  const seeds = new Float32Array(count * 4);
+  const rand = mulberry32(spec.seed);
+
+  for (let i = 0; i < count; i++) {
+    positions[i * 3 + 1] = rand(); // 初始生命相位
+    seeds[i * 4] = spec.speed[0] + rand() * (spec.speed[1] - spec.speed[0]);
+    seeds[i * 4 + 1] = rand(); // 粒径
+    seeds[i * 4 + 2] = rand(); // 相位
+    seeds[i * 4 + 3] = rand(); // 亮度
+  }
+
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+  geometry.setAttribute('aSeed', new THREE.BufferAttribute(seeds, 4));
+
+  const material = new THREE.ShaderMaterial({
+    uniforms: {
+      uTime: { value: 0 },
+      uScale: { value: 500 },
+      uRise: { value: spec.rise },
+      uSpin: { value: spec.spin },
+      uRadius: { value: spec.radius },
+      uSpread: { value: spec.spread },
+      uSize: { value: spec.size },
+      uSizeGrow: { value: spec.sizeGrow },
+      uTwinkle: { value: spec.twinkle },
+      uColorA: { value: new THREE.Color(spec.colorA) },
+      uColorB: { value: new THREE.Color(spec.colorB) },
+      uOpacity: { value: spec.opacity },
+      uCore: { value: spec.core },
+    },
+    vertexShader: AURA_PARTICLE_VERTEX,
+    fragmentShader: AURA_PARTICLE_FRAGMENT,
+    transparent: true,
+    depthWrite: false,
+    blending: spec.blending,
+  });
+
+  return { spec, geometry, material };
+}
+
+/**
+ * 模型底部 BASE_SAMPLE_HEIGHT 高度内的最大水平半径（归一化后的根空间）。
+ * 用来判断圣物能否稳妥地落在双层展台上：自带大型基座（如断剑的祭坛）的模型会放不下。
+ */
+function measureBaseRadius(root: THREE.Object3D, bottomY: number): number {
+  const vertex = new THREE.Vector3();
+  const limitY = bottomY + BASE_SAMPLE_HEIGHT;
+  let maxRadius = 0;
+  root.updateMatrixWorld(true);
+  root.traverse((object) => {
+    const mesh = object as THREE.Mesh;
+    const position = mesh.isMesh ? mesh.geometry?.attributes.position : undefined;
+    if (!position) return;
+    for (let i = 0; i < position.count; i++) {
+      vertex.fromBufferAttribute(position, i).applyMatrix4(mesh.matrixWorld);
+      if (vertex.y > limitY) continue;
+      maxRadius = Math.max(maxRadius, Math.hypot(vertex.x, vertex.z));
+    }
+  });
+  return maxRadius;
+}
+
 function isStandardMaterial(
   material: THREE.Material
 ): material is THREE.MeshStandardMaterial {
@@ -352,7 +698,10 @@ function isStandardMaterial(
  * 只改写着色器源码与 uniform 引用，不克隆材质、不新增贴图；
  * 着色器程序随材质 `.dispose()` 由 three.js 一并释放。
  */
-function injectRelicRim(material: THREE.MeshStandardMaterial): () => void {
+function injectRelicRim(
+  material: THREE.MeshStandardMaterial,
+  rimUniforms: RelicRimUniforms
+): () => void {
   const previousCompile = material.onBeforeCompile;
   const previousCacheKey = material.customProgramCacheKey;
 
@@ -365,7 +714,7 @@ function injectRelicRim(material: THREE.MeshStandardMaterial): () => void {
 
   material.onBeforeCompile = (shader, renderer) => {
     previousCompile.call(material, shader, renderer);
-    Object.assign(shader.uniforms, relicRimUniforms);
+    Object.assign(shader.uniforms, rimUniforms);
     shader.vertexShader = shader.vertexShader
       .replace(
         '#include <common>',
@@ -396,10 +745,20 @@ function injectRelicRim(material: THREE.MeshStandardMaterial): () => void {
   };
 }
 
-/** 为模型开启投影 / 受影并注入边缘光，返回撤销函数（供 React 托管的程序化模型在卸载时还原） */
-function prepareRelic(root: THREE.Object3D): () => void {
+/**
+ * 为模型开启投影 / 受影并注入边缘光。
+ * 返回撤销函数（供 React 托管的程序化模型在卸载时还原）与带自发光贴图的材质列表。
+ */
+function prepareRelic(
+  root: THREE.Object3D,
+  rimUniforms: RelicRimUniforms
+): {
+  undo: () => void;
+  emissiveMaterials: LoadedRelic['emissiveMaterials'];
+} {
   const undo: Array<() => void> = [];
   const patched = new Set<THREE.Material>();
+  const emissiveMaterials: LoadedRelic['emissiveMaterials'] = [];
 
   root.traverse((object) => {
     const mesh = object as THREE.Mesh;
@@ -414,11 +773,17 @@ function prepareRelic(root: THREE.Object3D): () => void {
         continue;
       }
       patched.add(material);
-      undo.push(injectRelicRim(material));
+      undo.push(injectRelicRim(material, rimUniforms));
+      if (material.emissiveMap) {
+        emissiveMaterials.push({
+          material,
+          base: material.emissiveIntensity,
+        });
+      }
     }
   });
 
-  return () => undo.forEach((restore) => restore());
+  return { undo: () => undo.forEach((restore) => restore()), emissiveMaterials };
 }
 
 /** 屏幕空间暗黑径向渐变背景，挂载时挂到 scene.background，卸载时还原并释放纹理 */
@@ -453,20 +818,24 @@ const FxLayerCamera: React.FC = () => {
 };
 
 /**
- * drei@10 的 ContactShadows 在卸载时不会释放任何内部资源（源码中没有 dispose 调用），
- * 地面网格与两张渲染目标都会泄漏。这里在挂载期间临时包装 `gl.setRenderTarget`
- * 记录它使用过的渲染目标，并在卸载（或 resolution 变化重建）时连同地面网格一并释放。
+ * drei@10 的 ContactShadows 既不会在卸载时释放内部资源（源码中没有 dispose 调用），
+ * 也不会在 `resolution` / `scale` / `color` 变化时释放被重建的渲染目标与地面几何体。
+ * 这里在挂载期间临时包装 `gl.setRenderTarget` 记录它使用过的渲染目标，
+ * 并在卸载或上述属性变化时连同地面网格一并释放，保证反复切换圣物不会累积显存。
  */
-const RelicContactShadows: React.FC<{ y: number; resolution: number }> = ({
-  y,
-  resolution,
-}) => {
+const RelicContactShadows: React.FC<{
+  y: number;
+  resolution: number;
+}> = ({ y, resolution }) => {
   const gl = useThree((state) => state.gl);
   const groupRef = useRef<THREE.Group>(null);
-  // 记录上一帧实际渲染的地面几何体与阴影贴图：resolution 变化时子组件会先换上新的资源，
+  // 记录上一帧实际渲染的地面几何体与阴影贴图：属性变化时子组件会先换上新的资源，
   // 清理时再读当前网格只会释放到尚未上传的新资源，从而漏掉旧的
   const renderedGeometryRef = useRef<THREE.BufferGeometry | null>(null);
   const renderedShadowMapRef = useRef<THREE.Texture | null>(null);
+  const seenRef = useRef<
+    Set<THREE.WebGLRenderTarget<THREE.Texture | THREE.Texture[]>>
+  >(new Set());
 
   useFrame(() => {
     const plane = groupRef.current?.children[0] as THREE.Mesh | undefined;
@@ -476,9 +845,7 @@ const RelicContactShadows: React.FC<{ y: number; resolution: number }> = ({
   });
 
   useLayoutEffect(() => {
-    const seen = new Set<
-      THREE.WebGLRenderTarget<THREE.Texture | THREE.Texture[]>
-    >();
+    const seen = seenRef.current;
     const original = gl.setRenderTarget;
     gl.setRenderTarget = (target, ...rest) => {
       if (target) seen.add(target);
@@ -487,6 +854,12 @@ const RelicContactShadows: React.FC<{ y: number; resolution: number }> = ({
 
     return () => {
       gl.setRenderTarget = original;
+    };
+  }, [gl]);
+
+  useLayoutEffect(() => {
+    const seen = seenRef.current;
+    return () => {
       renderedGeometryRef.current?.dispose();
       const shadowMap = renderedShadowMapRef.current;
       for (const target of seen) {
@@ -510,7 +883,7 @@ const RelicContactShadows: React.FC<{ y: number; resolution: number }> = ({
       position={[0, y, 0]}
       renderOrder={3}
       opacity={0.82}
-      scale={3.4}
+      scale={CONTACT_SHADOW_SCALE}
       blur={2.2}
       far={1.25}
       resolution={resolution}
@@ -519,11 +892,17 @@ const RelicContactShadows: React.FC<{ y: number; resolution: number }> = ({
   );
 };
 
-/** 圣物脚下的舞台：石质地面、接触阴影、旋转符文阵与上升的灰烬微粒 */
-const RelicStage: React.FC<{ floorY: number; isMobile: boolean }> = ({
-  floorY,
-  isMobile,
-}) => {
+/**
+ * 圣物脚下的舞台：双层石质展台（嵌古铜金环）、渐隐地面、接触阴影、旋转符文阵与上升的灰烬微粒。
+ * 展台以下全部属于特效层（FX_LAYER），不参与接触阴影与聚光灯阴影的烘焙。
+ */
+const RelicStage: React.FC<{
+  floorY: number;
+  hasDais: boolean;
+  isMobile: boolean;
+  rimUniforms: RelicRimUniforms;
+  runeColor: string;
+}> = ({ floorY, hasDais, isMobile, rimUniforms, runeColor }) => {
   const gl = useThree((state) => state.gl);
   const runeRef = useRef<THREE.Mesh>(null);
 
@@ -539,6 +918,10 @@ const RelicStage: React.FC<{ floorY: number; isMobile: boolean }> = ({
     () => createAshParticles(isMobile ? 70 : 150),
     [isMobile]
   );
+
+  // 有展台时圣物落在展台顶面，地面 / 符文阵 / 接触阴影整体下沉 DAIS_HEIGHT
+  const groundY = hasDais ? floorY - DAIS_HEIGHT : floorY;
+  const runePlaneSize = (RUNE_RADIUS * 2) / 0.955;
 
   useEffect(
     () => () => {
@@ -560,12 +943,12 @@ const RelicStage: React.FC<{ floorY: number; isMobile: boolean }> = ({
     const t = state.clock.getElapsedTime();
     const breath = 0.5 + 0.5 * Math.sin(t * 0.9);
 
-    relicRimUniforms.uRelicTime.value = t;
+    rimUniforms.uRelicTime.value = t;
 
     const uniforms = ash.material.uniforms;
     const camera = state.camera as THREE.PerspectiveCamera;
     uniforms.uTime.value = t;
-    uniforms.uFloorY.value = floorY;
+    uniforms.uFloorY.value = groundY;
     uniforms.uScale.value =
       (state.size.height * state.viewport.dpr * 0.5) /
       Math.tan(THREE.MathUtils.degToRad(camera.fov * 0.5));
@@ -577,13 +960,57 @@ const RelicStage: React.FC<{ floorY: number; isMobile: boolean }> = ({
     }
   });
 
-  const runePlaneSize = (RUNE_RADIUS * 2) / 0.955;
-
   return (
     <>
+      {/* 双层石质展台：圣物底部落在顶面，顶面嵌一圈古铜金环 */}
+      {hasDais && (
+      <group position={[0, groundY, 0]}>
+        <mesh position={[0, DAIS_HEIGHT * 0.25, 0]} castShadow receiveShadow>
+          <cylinderGeometry args={[DAIS_TOP_RADIUS + 0.1, DAIS_TOP_RADIUS + 0.16, DAIS_HEIGHT * 0.5, 72]} />
+          <meshStandardMaterial
+            color="#2a2b33"
+            roughness={0.82}
+            metalness={0.12}
+            envMapIntensity={0.4}
+          />
+        </mesh>
+        <mesh position={[0, DAIS_HEIGHT * 0.75, 0]} castShadow receiveShadow>
+          <cylinderGeometry args={[DAIS_TOP_RADIUS, DAIS_TOP_RADIUS + 0.04, DAIS_HEIGHT * 0.5, 72]} />
+          <meshStandardMaterial
+            color="#34343d"
+            roughness={0.7}
+            metalness={0.18}
+            envMapIntensity={0.5}
+          />
+        </mesh>
+        <mesh position={[0, DAIS_HEIGHT * 0.5, 0]}>
+          <cylinderGeometry args={[DAIS_TOP_RADIUS + 0.148, DAIS_TOP_RADIUS + 0.156, 0.012, 96, 1, true]} />
+          <meshStandardMaterial
+            color="#b89454"
+            roughness={0.36}
+            metalness={0.95}
+            envMapIntensity={1.1}
+          />
+        </mesh>
+        <mesh
+          rotation={[-Math.PI / 2, 0, 0]}
+          position={[0, DAIS_HEIGHT + 0.0015, 0]}
+          receiveShadow
+        >
+          <ringGeometry args={[DAIS_TOP_RADIUS - 0.09, DAIS_TOP_RADIUS - 0.06, 96]} />
+          <meshStandardMaterial
+            color="#c9a45c"
+            roughness={0.3}
+            metalness={0.96}
+            envMapIntensity={1.15}
+          />
+        </mesh>
+      </group>
+      )}
+
       <mesh
         rotation={[-Math.PI / 2, 0, 0]}
-        position={[0, floorY - 0.02, 0]}
+        position={[0, groundY - 0.02, 0]}
         renderOrder={1}
         receiveShadow
         layers={FX_LAYER}
@@ -603,14 +1030,14 @@ const RelicStage: React.FC<{ floorY: number; isMobile: boolean }> = ({
       <mesh
         ref={runeRef}
         rotation={[-Math.PI / 2, 0, 0]}
-        position={[0, floorY - 0.01, 0]}
+        position={[0, groundY - 0.01, 0]}
         renderOrder={2}
         layers={FX_LAYER}
       >
         <planeGeometry args={[runePlaneSize, runePlaneSize]} />
         <meshBasicMaterial
           map={textures.runeCircle}
-          color="#c9973f"
+          color={runeColor}
           transparent
           opacity={0.5}
           blending={THREE.AdditiveBlending}
@@ -619,8 +1046,9 @@ const RelicStage: React.FC<{ floorY: number; isMobile: boolean }> = ({
         />
       </mesh>
 
+      {/* 接触阴影贴在地面上：展台与圣物一起投下一圈柔和的环境遮蔽 */}
       <RelicContactShadows
-        y={floorY - 0.004}
+        y={groundY - 0.004}
         resolution={isMobile ? 256 : 512}
       />
 
@@ -635,12 +1063,219 @@ const RelicStage: React.FC<{ floorY: number; isMobile: boolean }> = ({
   );
 };
 
+/**
+ * 圣物挂点专属氛围特效：摇曳点光源 + 上升微粒（火星 / 盐雾 / 青烟）。
+ * 所有 PointLight、粒子 Geometry 与 ShaderMaterial 都在组件卸载（关闭弹窗或切换圣物）时完整 `.dispose()`。
+ */
+const RelicAuraFx: React.FC<{
+  anchor: THREE.Vector3;
+  profile: RelicAuraProfile;
+  isMobile: boolean;
+}> = ({ anchor, profile, isMobile }) => {
+  const lights = useMemo(
+    () =>
+      (profile.lights ?? []).map((spec) => {
+        const light = new THREE.PointLight(
+          spec.color,
+          spec.intensity,
+          spec.distance,
+          2
+        );
+        light.position.set(spec.offset[0], spec.offset[1], spec.offset[2]);
+        return {
+          spec,
+          light,
+          baseColor: new THREE.Color(spec.color),
+          mixColor: spec.mixColor ? new THREE.Color(spec.mixColor) : null,
+        };
+      }),
+    [profile]
+  );
+
+  const layers = useMemo(
+    () =>
+      (profile.layers ?? []).map((spec) =>
+        createAuraLayer(
+          spec,
+          isMobile ? Math.max(12, Math.round(spec.count * 0.5)) : spec.count
+        )
+      ),
+    [profile, isMobile]
+  );
+
+  useEffect(
+    () => () => {
+      for (const { light } of lights) light.dispose();
+    },
+    [lights]
+  );
+
+  useEffect(
+    () => () => {
+      for (const { geometry, material } of layers) {
+        geometry.dispose();
+        material.dispose();
+      }
+    },
+    [layers]
+  );
+
+  useFrame((state) => {
+    const t = state.clock.getElapsedTime();
+    const camera = state.camera as THREE.PerspectiveCamera;
+    const scale =
+      (state.size.height * state.viewport.dpr * 0.5) /
+      Math.tan(THREE.MathUtils.degToRad(camera.fov * 0.5));
+
+    for (const { spec, light, baseColor, mixColor } of lights) {
+      const level = flicker(t, spec.speed, spec.phase);
+      light.intensity = spec.intensity * (1 - spec.flicker * (1 - level));
+      if (mixColor) {
+        const mix =
+          (spec.mix ?? 0) *
+          (0.5 + 0.5 * Math.sin(t * (spec.mixSpeed ?? 1) + spec.phase));
+        light.color.copy(baseColor).lerp(mixColor, mix);
+      }
+    }
+
+    for (const { material } of layers) {
+      material.uniforms.uTime.value = t;
+      material.uniforms.uScale.value = scale;
+    }
+  });
+
+  return (
+    <group position={[anchor.x, anchor.y, anchor.z]}>
+      {lights.map(({ spec, light }) => (
+        <primitive key={`${spec.color}-${spec.phase}`} object={light} />
+      ))}
+      {layers.map(({ spec, geometry, material }) => (
+        <points
+          key={spec.name}
+          geometry={geometry}
+          material={material}
+          position={[0, spec.offsetY, 0]}
+          frustumCulled={false}
+          renderOrder={5}
+          layers={FX_LAYER}
+        />
+      ))}
+    </group>
+  );
+};
+
+type OrbitControlsHandle = React.ComponentRef<typeof OrbitControls>;
+
+/**
+ * 检视机位控制：默认极慢的 360° 自动缓转（拖拽时暂停，松开后稍等片刻再恢复），
+ * 并支持从任意机位平滑复位到最佳检视机位。
+ */
+const RelicCameraRig: React.FC<{ autoRotate: boolean; resetToken: number }> = ({
+  autoRotate,
+  resetToken,
+}) => {
+  const controlsRef = useRef<OrbitControlsHandle>(null);
+  const camera = useThree((state) => state.camera);
+  const [interacting, setInteracting] = useState(false);
+  const resumeTimerRef = useRef(0);
+  const resetRef = useRef<{
+    from: THREE.Spherical;
+    to: THREE.Spherical;
+    elapsed: number;
+  } | null>(null);
+
+  useEffect(() => () => window.clearTimeout(resumeTimerRef.current), []);
+
+  useEffect(() => {
+    const controls = controlsRef.current;
+    if (resetToken === 0 || !controls) return;
+
+    // 先清掉拖拽 / 缩放残留的阻尼惯性，再从当前机位出发平滑复位
+    const currentOffset = camera.position.clone().sub(controls.target);
+    controls.enableDamping = false;
+    controls.update();
+    controls.enableDamping = true;
+    controls.target.set(ORBIT_TARGET[0], ORBIT_TARGET[1], ORBIT_TARGET[2]);
+
+    const from = new THREE.Spherical().setFromVector3(currentOffset);
+    const to = new THREE.Spherical().setFromVector3(
+      new THREE.Vector3(
+        CAMERA_POSITION[0] - ORBIT_TARGET[0],
+        CAMERA_POSITION[1] - ORBIT_TARGET[1],
+        CAMERA_POSITION[2] - ORBIT_TARGET[2]
+      )
+    );
+    // 沿最短的方位角路径转回去
+    const deltaTheta = to.theta - from.theta;
+    to.theta = from.theta + Math.atan2(Math.sin(deltaTheta), Math.cos(deltaTheta));
+    resetRef.current = { from, to, elapsed: 0 };
+  }, [resetToken, camera]);
+
+  useFrame((_, delta) => {
+    const anim = resetRef.current;
+    const controls = controlsRef.current;
+    if (!anim || !controls) return;
+
+    anim.elapsed += Math.min(delta, 0.05);
+    const t = Math.min(1, anim.elapsed / VIEW_RESET_SECONDS);
+    const eased = 1 - Math.pow(1 - t, 3);
+    const radius = THREE.MathUtils.lerp(anim.from.radius, anim.to.radius, eased);
+    const phi = THREE.MathUtils.lerp(anim.from.phi, anim.to.phi, eased);
+    const theta = THREE.MathUtils.lerp(anim.from.theta, anim.to.theta, eased);
+
+    controls.target.set(ORBIT_TARGET[0], ORBIT_TARGET[1], ORBIT_TARGET[2]);
+    camera.position.setFromSphericalCoords(radius, phi, theta).add(controls.target);
+    camera.lookAt(controls.target);
+
+    if (t >= 1) {
+      resetRef.current = null;
+      setInteracting(false);
+    }
+  });
+
+  return (
+    <OrbitControls
+      ref={controlsRef}
+      target={ORBIT_TARGET}
+      enablePan={false}
+      enableDamping
+      dampingFactor={0.07}
+      autoRotate={autoRotate && !interacting}
+      autoRotateSpeed={AUTO_ROTATE_SPEED}
+      minDistance={1.4}
+      maxDistance={4.2}
+      maxPolarAngle={Math.PI * 0.53}
+      onStart={() => {
+        window.clearTimeout(resumeTimerRef.current);
+        resetRef.current = null;
+        setInteracting(true);
+      }}
+      onEnd={() => {
+        window.clearTimeout(resumeTimerRef.current);
+        resumeTimerRef.current = window.setTimeout(
+          () => setInteracting(false),
+          AUTO_ROTATE_RESUME_MS
+        );
+      }}
+    />
+  );
+};
+
 const InspectedMesh: React.FC<{ item: InventoryItem; isMobile: boolean }> = ({
   item,
   isMobile,
 }) => {
+  const profile = getRelicAuraProfile(item.id);
+  const rimUniforms = useMemo(() => createRelicRimUniforms(profile), [profile]);
   const [loaded, setLoaded] = useState<LoadedRelic | null>(null);
-  const [floorY, setFloorY] = useState(DEFAULT_FLOOR_Y);
+  const [layout, setLayout] = useState<{ floorY: number; hasDais: boolean }>({
+    floorY: DEFAULT_FLOOR_Y,
+    hasDais: true,
+  });
+  const [fxAnchor, setFxAnchor] = useState<{
+    itemId: string;
+    position: THREE.Vector3;
+  } | null>(null);
   const rootRef = useRef<THREE.Group>(null);
   const fitRef = useRef<THREE.Group>(null);
 
@@ -670,9 +1305,28 @@ const InspectedMesh: React.FC<{ item: InventoryItem; isMobile: boolean }> = ({
         const bottomY = (box.min.y - center.y) * scale;
         gltf.scene.scale.setScalar(scale);
         gltf.scene.position.copy(center.multiplyScalar(-scale));
-        prepareRelic(gltf.scene);
-        setLoaded({ scene: gltf.scene, floorY: bottomY });
-        setFloorY(bottomY);
+        gltf.scene.updateMatrixWorld(true);
+
+        // 特效挂点：把 .glb 里预留的节点位置换算到归一化后的根空间
+        const anchorNode = profile.anchorName
+          ? gltf.scene.getObjectByName(profile.anchorName)
+          : undefined;
+        const anchor = anchorNode
+          ? anchorNode.getWorldPosition(new THREE.Vector3())
+          : null;
+
+        const { emissiveMaterials } = prepareRelic(gltf.scene, rimUniforms);
+        setLoaded({
+          scene: gltf.scene,
+          floorY: bottomY,
+          anchor,
+          emissiveMaterials,
+        });
+        setLayout({
+          floorY: bottomY,
+          hasDais: measureBaseRadius(gltf.scene, bottomY) <= DAIS_MAX_BASE_RADIUS,
+        });
+        setFxAnchor(anchor ? { itemId: item.id, position: anchor } : null);
       },
       undefined,
       () => {
@@ -683,7 +1337,7 @@ const InspectedMesh: React.FC<{ item: InventoryItem; isMobile: boolean }> = ({
     return () => {
       cancelled = true;
     };
-  }, [item.modelSrc]);
+  }, [item.id, item.modelSrc, profile, rimUniforms]);
 
   useEffect(() => {
     return () => {
@@ -712,11 +1366,43 @@ const InspectedMesh: React.FC<{ item: InventoryItem; isMobile: boolean }> = ({
     fit.scale.setScalar(scale);
     fit.position.y = -center.y * scale;
 
-    const restore = prepareRelic(root);
+    const { undo } = prepareRelic(root, rimUniforms);
     const bottomY = (box.min.y - center.y) * scale;
-    setFloorY(Number.isFinite(bottomY) ? bottomY : DEFAULT_FLOOR_Y);
-    return restore;
-  }, [loaded, item.id]);
+    const floorY = Number.isFinite(bottomY) ? bottomY : DEFAULT_FLOOR_Y;
+    setLayout({
+      floorY,
+      hasDais: measureBaseRadius(root, floorY) <= DAIS_MAX_BASE_RADIUS,
+    });
+    const [fx, fy, fz] = profile.fallbackAnchor ?? [];
+    setFxAnchor(
+      fx !== undefined && fy !== undefined && fz !== undefined
+        ? {
+            itemId: item.id,
+            position: new THREE.Vector3(
+              box.min.x + size.x * fx,
+              box.min.y + size.y * fy,
+              box.min.z + size.z * fz
+            ),
+          }
+        : null
+    );
+    return undo;
+  }, [loaded, item.id, profile, rimUniforms]);
+
+  // 火苗 / 炭火自发光随闪烁曲线起伏（符文断剑与灰烬徽章由着色器内的呼吸节律负责）
+  useFrame((state) => {
+    const emissive = profile.emissive;
+    if (!emissive || !loaded) return;
+    const t = state.clock.getElapsedTime();
+    const level = 1 - emissive.amount * (1 - flicker(t, emissive.speed, 0.7));
+    for (const { material, base } of loaded.emissiveMaterials) {
+      material.emissiveIntensity = base * level;
+    }
+  });
+
+  // 切换圣物时旧模型会保留到新模型就位，这段时间不显示旧挂点的特效
+  const activeAnchor = fxAnchor?.itemId === item.id ? fxAnchor.position : null;
+  const hasAuraFx = Boolean(profile.lights?.length || profile.layers?.length);
 
   return (
     <>
@@ -729,7 +1415,21 @@ const InspectedMesh: React.FC<{ item: InventoryItem; isMobile: boolean }> = ({
           </group>
         )}
       </group>
-      <RelicStage floorY={floorY} isMobile={isMobile} />
+      <RelicStage
+        floorY={layout.floorY}
+        hasDais={layout.hasDais}
+        isMobile={isMobile}
+        rimUniforms={rimUniforms}
+        runeColor={profile.runeColor}
+      />
+      {activeAnchor && hasAuraFx && (
+        <RelicAuraFx
+          key={item.id}
+          anchor={activeAnchor}
+          profile={profile}
+          isMobile={isMobile}
+        />
+      )}
     </>
   );
 };
@@ -737,9 +1437,12 @@ const InspectedMesh: React.FC<{ item: InventoryItem; isMobile: boolean }> = ({
 export const ItemInspector3D: React.FC<ItemInspector3DProps> = ({
   item,
   onClose,
+  onOpenReliquary,
 }) => {
   const isMobile = useIsMobileViewport();
   const shadowMapSize = isMobile ? 1024 : 2048;
+  const [autoRotate, setAutoRotate] = useState(true);
+  const [resetToken, setResetToken] = useState(0);
 
   return (
     <div className="df-modal-backdrop" role="dialog" aria-modal="true">
@@ -749,14 +1452,28 @@ export const ItemInspector3D: React.FC<ItemInspector3DProps> = ({
             <span className="df-kicker">RELIQUARY INSPECTION · 360°</span>
             <h2>{item.name}</h2>
           </div>
-          <button
-            type="button"
-            className="df-icon-btn"
-            onClick={onClose}
-            aria-label="关闭检视"
-          >
-            <X size={18} />
-          </button>
+          <div className="df-inspector-header-actions">
+            {onOpenReliquary && (
+              <button
+                type="button"
+                className="df-icon-btn df-icon-btn-wide"
+                onClick={onOpenReliquary}
+                aria-label="打开圣物图鉴"
+                title="圣物图鉴 · 切换检视其他圣物"
+              >
+                <BookOpen size={15} />
+                <span>图鉴</span>
+              </button>
+            )}
+            <button
+              type="button"
+              className="df-icon-btn"
+              onClick={onClose}
+              aria-label="关闭检视"
+            >
+              <X size={18} />
+            </button>
+          </div>
         </div>
 
         <div className="df-inspector-body">
@@ -820,17 +1537,7 @@ export const ItemInspector3D: React.FC<ItemInspector3DProps> = ({
 
               <InspectedMesh item={item} isMobile={isMobile} />
 
-              <OrbitControls
-                target={ORBIT_TARGET}
-                enablePan={false}
-                enableDamping
-                dampingFactor={0.07}
-                autoRotate
-                autoRotateSpeed={1.2}
-                minDistance={1.4}
-                maxDistance={4.2}
-                maxPolarAngle={Math.PI * 0.53}
-              />
+              <RelicCameraRig autoRotate={autoRotate} resetToken={resetToken} />
 
               <EffectComposer multisampling={isMobile ? 0 : 4}>
                 <Bloom
@@ -846,6 +1553,27 @@ export const ItemInspector3D: React.FC<ItemInspector3DProps> = ({
             <div className="df-inspector-hint">
               <Rotate3D size={14} />
               <span>拖拽 360° 旋转 · 滚轮缩放</span>
+            </div>
+            <div className="df-inspector-tools">
+              <button
+                type="button"
+                className={`df-relic-tool-btn ${autoRotate ? 'is-active' : ''}`}
+                aria-pressed={autoRotate}
+                onClick={() => setAutoRotate((prev) => !prev)}
+                title="自动缓转（拖拽时自动暂停）"
+              >
+                <Orbit size={14} />
+                <span>自动缓转 · {autoRotate ? '开' : '关'}</span>
+              </button>
+              <button
+                type="button"
+                className="df-relic-tool-btn"
+                onClick={() => setResetToken((prev) => prev + 1)}
+                title="平滑复位到最佳检视机位"
+              >
+                <RotateCcw size={14} />
+                <span>重置视角</span>
+              </button>
             </div>
           </div>
 

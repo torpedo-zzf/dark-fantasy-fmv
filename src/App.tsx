@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useStoryStore } from './core/StoryEngine';
 import { sanctuaryAudio } from './scene/ambientAudio';
 import { DarkFantasyStage } from './scene/DarkFantasyStage';
@@ -8,6 +8,7 @@ import { DarkFantasyHUD } from './ui/DarkFantasyHUD';
 import { EndingScreen } from './ui/EndingScreen';
 import { InteractiveVideoStage } from './ui/InteractiveVideoStage';
 import { MissionCompleteBanner } from './ui/MissionCompleteBanner';
+import { SystemMenuModal, type SystemMenuTab } from './ui/SystemMenuModal';
 import { TitleScreen } from './ui/TitleScreen';
 import { VideoStage } from './ui/VideoStage';
 import { WardrobeDrawer } from './ui/WardrobeDrawer';
@@ -16,6 +17,7 @@ export default function App() {
   const {
     graph,
     currentNodeId,
+    nodeEntryVersion,
     phase,
     inventory,
     sanity,
@@ -29,10 +31,20 @@ export default function App() {
     inspectingItemId,
     lastVideoFrameDataUrl,
     hasSave,
+    bgmVolume,
+    videoVolume,
     notification,
     startNewGame,
     loadGame,
     saveGame,
+    saveToSlot,
+    loadFromSlot,
+    deleteSlot,
+    listSaveSlots,
+    jumpToNode,
+    getAllChapterNodes,
+    setBgmVolume,
+    setVideoVolume,
     getCurrentNode,
     getItemInfo,
     onVideoProgress,
@@ -50,6 +62,8 @@ export default function App() {
   } = useStoryStore();
 
   const [audioMuted, setAudioMuted] = useState(false);
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [menuTab, setMenuTab] = useState<SystemMenuTab>('saves');
   const [unlockedEndings, setUnlockedEndings] = useState<string[]>(() => {
     try {
       const raw = localStorage.getItem('df_ch1_unlocked_endings');
@@ -59,6 +73,13 @@ export default function App() {
       return [];
     }
   });
+
+  const openMenu = useCallback((tab: SystemMenuTab = 'saves') => {
+    setMenuTab(tab);
+    setMenuOpen(true);
+  }, []);
+  const closeMenu = useCallback(() => setMenuOpen(false), []);
+  const toggleAudio = useCallback(() => setAudioMuted((prev) => !prev), []);
 
   // Record reached Chapter 1 endings for the ending gallery
   useEffect(() => {
@@ -76,19 +97,60 @@ export default function App() {
     }
   }, [phase, currentNodeId]);
 
+  // Esc：优先关闭 3D 检视器 → 其次关闭系统菜单 / 行装衣柜 → 否则呼出系统菜单
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape' || event.repeat) return;
+      if (inspectingItemId) {
+        event.preventDefault();
+        closeInspect();
+        return;
+      }
+      if (menuOpen) {
+        event.preventDefault();
+        setMenuOpen(false);
+        return;
+      }
+      if (phase === 'title' || phase === 'ending') return;
+      event.preventDefault();
+      if (wardrobeOpen) {
+        toggleWardrobe(false);
+        return;
+      }
+      openMenu();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [
+    phase,
+    menuOpen,
+    wardrobeOpen,
+    inspectingItemId,
+    closeInspect,
+    toggleWardrobe,
+    openMenu,
+  ]);
+
+  // BGM 音量倍率：实时作用于环境配乐的淡入淡出与过场闪避
+  useEffect(() => {
+    sanctuaryAudio.setBgmVolume(bgmVolume);
+  }, [bgmVolume]);
+
   // Sync Suno orchestral BGM across gameplay & cutscenes (smoothly fades to 0 during cutscenes that carry baked-in BGM)
   useEffect(() => {
     if (phase === 'title') {
       sanctuaryAudio.setMuted(true);
       return;
     }
-    sanctuaryAudio.start();
+    // 先设置闪避状态再启动：过场影片自带 BGM，环境配乐从 0 开始就不会先淡入再闪避
     sanctuaryAudio.setDucked(phase === 'video');
+    sanctuaryAudio.start();
     sanctuaryAudio.setMuted(audioMuted);
   }, [phase, audioMuted]);
 
   const currentNode = getCurrentNode();
   const initialNode = graph.nodes[graph.initialNode];
+  const items = useMemo(() => graph.items ?? {}, [graph]);
   const inspectedItem = inspectingItemId
     ? getItemInfo(inspectingItemId) ?? {
         id: inspectingItemId,
@@ -102,6 +164,7 @@ export default function App() {
 
   const handleWardrobeGamepad = useCallback(
     (action: 'up' | 'down' | 'confirm' | 'back') => {
+      if (menuOpen) return;
       if (action === 'back') {
         toggleWardrobe(false);
         return;
@@ -122,7 +185,7 @@ export default function App() {
         toggleWardrobe(false);
       }
     },
-    [outfits, activeOutfitId, selectOutfit, toggleWardrobe]
+    [menuOpen, outfits, activeOutfitId, selectOutfit, toggleWardrobe]
   );
 
   if (phase === 'title') {
@@ -157,6 +220,9 @@ export default function App() {
   const show3DStage =
     currentNode.type === 'explore_3d' &&
     (phase === 'explore_3d' || phase === 'transition');
+  // 节点进入版本号参与 key：读档 / 回溯到同一节点时也能完整重播
+  const stageKey = `${currentNodeId}-${nodeEntryVersion}`;
+  const interactivePaused = menuOpen || Boolean(inspectingItemId);
 
   return (
     <main className="df-root">
@@ -164,14 +230,18 @@ export default function App() {
       {currentNode.type === 'interactive_video' &&
         phase === 'interactive_video' && (
           <InteractiveVideoStage
+            key={stageKey}
             nodeId={currentNodeId}
             node={currentNode}
             activeOutfitId={activeOutfitId}
             inventory={inventory}
             wardrobeOpen={wardrobeOpen}
             audioMuted={audioMuted}
+            videoVolume={videoVolume}
+            paused={interactivePaused}
             onProgress={onVideoProgress}
             onInteractHotspot={(id) => {
+              if (menuOpen || inspectingItemId) return;
               sanctuaryAudio.playRelicChime();
               interactVideoHotspot(id);
             }}
@@ -182,6 +252,7 @@ export default function App() {
       {/* Optional 3D Close-Up Inspection Stage */}
       {show3DStage && (
         <DarkFantasyStage
+          key={stageKey}
           nodeId={currentNodeId}
           node={currentNode}
           sanity={sanity}
@@ -193,13 +264,16 @@ export default function App() {
       {/* Pre-rendered FMV Cutscene Stage */}
       {currentNode.type === 'video' && phase === 'video' && (
         <VideoStage
-          key={currentNodeId}
+          key={stageKey}
           nodeId={currentNodeId}
           node={currentNode}
           sanity={sanity}
           inventory={inventory}
           audioMuted={audioMuted}
-          onToggleAudio={() => setAudioMuted((prev) => !prev)}
+          videoVolume={videoVolume}
+          paused={menuOpen}
+          onToggleAudio={toggleAudio}
+          onOpenMenu={() => openMenu()}
           getItemInfo={getItemInfo}
           onProgress={onVideoProgress}
           onEnded={onVideoEnded}
@@ -209,7 +283,7 @@ export default function App() {
 
       {/* Subtle cinema crossfade curtain on node/phase changes */}
       <div
-        key={`curtain-${currentNodeId}-${phase}`}
+        key={`curtain-${stageKey}-${phase}`}
         className="df-stage-curtain"
         aria-hidden="true"
       />
@@ -264,14 +338,53 @@ export default function App() {
           onRestart={startNewGame}
           onClearNotification={clearNotification}
           audioMuted={audioMuted}
-          onToggleAudio={() => setAudioMuted((prev) => !prev)}
+          onToggleAudio={toggleAudio}
+          onOpenMenu={() => openMenu()}
         />
       )}
 
       {/* 360° 3D Reliquary Item Inspector */}
       {inspectedItem && (
-        <ItemInspector3D item={inspectedItem} onClose={closeInspect} />
+        <ItemInspector3D
+          item={inspectedItem}
+          onClose={closeInspect}
+          onOpenReliquary={() => openMenu('reliquary')}
+        />
       )}
+
+      {/* Sanctuary Archives / System Menu (saves · chapter rewind · 3D reliquary · audio) */}
+      <SystemMenuModal
+        open={menuOpen}
+        tab={menuTab}
+        onTabChange={setMenuTab}
+        onClose={closeMenu}
+        currentNodeId={currentNodeId}
+        currentNodeTitle={currentNode.title}
+        sanity={sanity}
+        maxSanity={maxSanity}
+        inventory={inventory}
+        items={items}
+        listSaveSlots={listSaveSlots}
+        onSaveToSlot={saveToSlot}
+        onLoadFromSlot={loadFromSlot}
+        onDeleteSlot={deleteSlot}
+        getAllChapterNodes={getAllChapterNodes}
+        onJumpToNode={(nodeId) => {
+          sanctuaryAudio.playRelicChime();
+          jumpToNode(nodeId);
+          closeMenu();
+        }}
+        onInspectItem={(itemId) => {
+          closeMenu();
+          openInspect(itemId);
+        }}
+        bgmVolume={bgmVolume}
+        videoVolume={videoVolume}
+        onChangeBgmVolume={setBgmVolume}
+        onChangeVideoVolume={setVideoVolume}
+        audioMuted={audioMuted}
+        onToggleAudio={toggleAudio}
+      />
     </main>
   );
 }

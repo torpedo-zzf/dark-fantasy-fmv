@@ -20,6 +20,15 @@ RELIC = {
     "bright_bronze": (1, 2, 1), "black_bronze": (2, 2, 1), "ember_crystal": (3, 2, 1),
 }
 
+LANTERN = {
+    "bronze": (0, 0, 2), "bright_bronze": (2, 0, 1),
+    "black_bronze": (3, 0, 1), "tide_flame": (2, 1, 1),
+}
+CENSER = {
+    "iron": (0, 0, 2), "bronze": (2, 0, 1), "bright_bronze": (3, 0, 1),
+    "coal": (2, 1, 1), "leather": (3, 1, 1),
+}
+
 
 def clip(value):
     return np.clip(value, 0, 1)
@@ -184,6 +193,20 @@ def tile(name, size, seed):
         color = mix((104, 76, 55), (208, 177, 126), clip(0.20 + 0.53 * drip + 0.42 * v - oxide * 0.37))
         height += drip * 0.27
         roughness, metallic = 0.52 + drip * 0.27, 0
+
+    elif name == "tide_flame":
+        heat = clip(1.1 - v * 1.13 - abs(u - 0.50) * 0.85 + cloud * 0.20)
+        color = emissive = mix((6, 48, 155), (91, 210, 250), heat ** 1.4)
+        roughness, metallic = 0.44, 0
+
+    elif name == "coal":
+        cracks = joints(rng, u, v, 7)
+        heat = np.exp(-36 * cracks) * (0.30 + 0.70 * cloud)
+        color = mix((58, 53, 53), (121, 106, 101), grain)
+        color = mix(color, (235, 111, 40), heat)
+        emissive = mix((0, 0, 0), (239, 93, 29), heat)
+        height -= heat * 0.31
+        roughness, metallic = 0.84 + grit * 0.13, 0
 
     elif name == "flame":
         heat = clip((1 - v) * 0.63 + cloud * 0.32)

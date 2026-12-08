@@ -5,6 +5,7 @@
  *    冷金 / 苍蓝双色调菲涅尔边缘光 + 随时间缓慢呼吸的符文自发光脉冲。
  *    只向 `totalEmissiveRadiance` 追加光照，不改动 PBR 贴图、金属度与粗糙度链路。
  * 2. ASH_PARTICLE_* —— 缓慢上升飘散的灰烬 / 尘埃点精灵（THREE.Points）。
+ * 3. AURA_PARTICLE_* —— 圣物挂点专属氛围微粒（提灯火星 / 盐雾 / 香炉青烟共用一套着色器）。
  */
 
 /** 顶点着色器：声明世界坐标 varying，用于沿圣物高度方向扫过的符文光带。 */
@@ -111,6 +112,77 @@ void main() {
 	float alpha = soft * soft * vAlpha;
 	if ( alpha < 0.003 ) discard;
 	gl_FragColor = vec4( mix( uAshColor, uEmberColor, vEmber ), alpha );
+	#include <tonemapping_fragment>
+	#include <colorspace_fragment>
+}
+`;
+
+/**
+ * 挂点氛围微粒顶点着色器（提灯火星 / 盐雾 / 香炉青烟共用，行为完全由 uniform 决定）。
+ *
+ * - `position.y` 为 [0,1) 内的初始生命相位，着色器内按 `uTime * aSeed.x` 推进并循环回绕；
+ * - `aSeed` = (生命速度, 粒径, 相位, 亮度)；
+ * - 粒子在挂点局部空间内沿 +Y 上升（uRise），同时绕竖轴盘旋（uSpin），
+ *   半径随生命展开（uRadius → uRadius + uSpread），并叠加越往上越明显的细微湍流。
+ */
+export const AURA_PARTICLE_VERTEX = /* glsl */ `
+uniform float uTime;
+uniform float uScale;
+uniform float uRise;
+uniform float uSpin;
+uniform float uRadius;
+uniform float uSpread;
+uniform float uSize;
+uniform float uSizeGrow;
+uniform float uTwinkle;
+attribute vec4 aSeed;
+varying float vAlpha;
+varying float vMix;
+
+void main() {
+	float life = fract( position.y + uTime * aSeed.x );
+	float phase = aSeed.z * 6.2831853;
+	float swirl = phase + uTime * uSpin * ( 0.55 + 0.9 * aSeed.w ) + life * uSpin * 2.2;
+	float radius = uRadius * ( 0.3 + 0.7 * fract( aSeed.z * 13.7 ) )
+		+ uSpread * life * ( 0.45 + 0.55 * fract( aSeed.w * 7.31 ) );
+
+	vec3 p = vec3( cos( swirl ) * radius, life * uRise, sin( swirl ) * radius );
+	float drift = 0.012 + 0.05 * life;
+	p.x += sin( uTime * 0.9 + phase * 3.0 + life * 5.0 ) * drift;
+	p.z += cos( uTime * 0.7 + phase * 2.0 + life * 4.0 ) * drift;
+
+	vec4 mvPosition = modelViewMatrix * vec4( p, 1.0 );
+	gl_Position = projectionMatrix * mvPosition;
+
+	float size = uSize * ( 0.5 + aSeed.y ) * mix( 1.0, uSizeGrow, life );
+	gl_PointSize = max( size * uScale / max( -mvPosition.z, 0.1 ), 1.0 );
+
+	// 出生与消散两端淡入淡出，避免循环回绕时跳变
+	float fade = smoothstep( 0.0, 0.14, life ) * ( 1.0 - smoothstep( 0.5, 1.0, life ) );
+	float twinkle = mix( 1.0, 0.5 + 0.5 * sin( uTime * ( 5.0 + aSeed.y * 11.0 ) + phase * 5.0 ), uTwinkle );
+	vAlpha = fade * ( 0.45 + 0.55 * aSeed.w ) * twinkle;
+	vMix = fract( aSeed.z * 7.13 + aSeed.y * 3.71 );
+}
+`;
+
+/**
+ * 挂点氛围微粒片元着色器：柔边辉光 + 可选的高亮核心（uCore > 0 时火星带可泛光的 HDR 核心）。
+ */
+export const AURA_PARTICLE_FRAGMENT = /* glsl */ `
+uniform vec3 uColorA;
+uniform vec3 uColorB;
+uniform float uOpacity;
+uniform float uCore;
+varying float vAlpha;
+varying float vMix;
+
+void main() {
+	float dist = length( gl_PointCoord - 0.5 );
+	float glow = smoothstep( 0.5, 0.0, dist );
+	float core = smoothstep( 0.2, 0.0, dist );
+	float alpha = ( glow * glow + core * uCore ) * vAlpha * uOpacity;
+	if ( alpha < 0.003 ) discard;
+	gl_FragColor = vec4( mix( uColorA, uColorB, vMix ), alpha );
 	#include <tonemapping_fragment>
 	#include <colorspace_fragment>
 }

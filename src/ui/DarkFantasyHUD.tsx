@@ -5,6 +5,7 @@ import {
   Flame,
   RotateCcw,
   Save,
+  ScrollText,
   Shirt,
   Sparkles,
   Star,
@@ -33,6 +34,7 @@ interface DarkFantasyHUDProps {
   onClearNotification: () => void;
   audioMuted: boolean;
   onToggleAudio: () => void;
+  onOpenMenu: () => void;
 }
 
 export const DarkFantasyHUD: React.FC<DarkFantasyHUDProps> = ({
@@ -55,6 +57,7 @@ export const DarkFantasyHUD: React.FC<DarkFantasyHUDProps> = ({
   onClearNotification,
   audioMuted,
   onToggleAudio,
+  onOpenMenu,
 }) => {
   useEffect(() => {
     if (!notification) return;
@@ -169,6 +172,15 @@ export const DarkFantasyHUD: React.FC<DarkFantasyHUDProps> = ({
               onClick={onRestart}
             >
               <RotateCcw size={15} />
+            </button>
+            <button
+              type="button"
+              className="df-etched-icon-btn df-menu-entry-btn"
+              title="圣堂卷宗 / 系统菜单 (Esc)"
+              aria-label="打开圣堂卷宗 / 系统菜单"
+              onClick={onOpenMenu}
+            >
+              <ScrollText size={15} />
             </button>
           </div>
         </div>

@@ -1,10 +1,17 @@
 import { resolveAssetUrl } from './gltfLoader';
 
+/** 探索 / 互动场景下的配乐基准音量（再乘以玩家设置的 `bgmVolume` 倍率） */
+const SCORE_BASE_VOLUME = 0.36;
+/** MP3 不可用时程序化圣堂低鸣的基准增益（同样乘以 `bgmVolume` 倍率） */
+const DRONE_BASE_GAIN = 0.16;
+
 /**
  * Unified Dark Fantasy Audio Engine:
  * - Plays the Suno-generated orchestral score (`public/audio/sanctuary_score.mp3`) with smooth
  *   volume ducking between exploration (0.38) and cinematic cutscenes (0.22).
  * - Gracefully falls back to a lightweight procedural cathedral drone if the MP3 is unavailable.
+ * - `setBgmVolume()` applies a live 0..1 multiplier on top of every fade / duck target, so the
+ *   in-game BGM slider is honoured during fade-in, fade-out and cutscene ducking alike.
  */
 class SanctuaryAmbientAudio {
   private ctx: AudioContext | null = null;
@@ -14,6 +21,7 @@ class SanctuaryAmbientAudio {
   private scoreAvailable = true;
   private muted = false;
   private ducked = false;
+  private bgmVolume = 1;
   private fadeRafId = 0;
 
   private rampScoreVolume(target: number, durationMs: number): void {
@@ -53,7 +61,7 @@ class SanctuaryAmbientAudio {
       if (!AudioCtx) return null;
       this.ctx = new AudioCtx();
       this.masterGain = this.ctx.createGain();
-      this.masterGain.gain.value = this.muted ? 0 : 0.14;
+      this.masterGain.gain.value = this.muted ? 0 : DRONE_BASE_GAIN;
       this.masterGain.connect(this.ctx.destination);
     }
     return this.ctx;
@@ -87,18 +95,30 @@ class SanctuaryAmbientAudio {
     });
   }
 
-  private syncVolume(): void {
+  /**
+   * 把当前状态（静音 / 过场闪避 / BGM 倍率）换算成目标音量并平滑过渡。
+   * `overrideMs` 用于音量滑块这类需要更短过渡的实时调节。
+   */
+  private syncVolume(overrideMs?: number): void {
     if (this.scoreEl) {
       this.scoreEl.muted = this.muted;
       // Cutscenes carry their own voice-ducked BGM track: smoothly fade ambient BGM to 0 during cutscenes
-      const targetVol = this.muted || this.ducked ? 0 : 0.36;
-      const durationMs = this.muted ? 120 : this.ducked ? 420 : 680;
+      const targetVol =
+        this.muted || this.ducked ? 0 : SCORE_BASE_VOLUME * this.bgmVolume;
+      const durationMs =
+        overrideMs ?? (this.muted ? 120 : this.ducked ? 420 : 680);
       this.rampScoreVolume(targetVol, durationMs);
     }
     if (this.ctx && this.masterGain) {
       const target =
-        this.muted || this.scoreAvailable || this.ducked ? 0 : 0.16;
-      this.masterGain.gain.setTargetAtTime(target, this.ctx.currentTime, 0.22);
+        this.muted || this.scoreAvailable || this.ducked
+          ? 0
+          : DRONE_BASE_GAIN * this.bgmVolume;
+      this.masterGain.gain.setTargetAtTime(
+        target,
+        this.ctx.currentTime,
+        overrideMs !== undefined ? 0.06 : 0.22
+      );
     }
   }
 
@@ -110,6 +130,7 @@ class SanctuaryAmbientAudio {
         const audio = new Audio(resolveAssetUrl('/audio/sanctuary_score.mp3'));
         audio.loop = true;
         audio.preload = 'auto';
+        audio.volume = 0;
         audio.addEventListener('error', () => {
           this.scoreAvailable = false;
           this.startFallbackDrone();
@@ -139,6 +160,16 @@ class SanctuaryAmbientAudio {
       void this.scoreEl.play().catch(() => {});
     }
     this.syncVolume();
+  }
+
+  /** BGM 音量倍率（0..1），实时作用于淡入淡出与过场闪避后的最终目标音量 */
+  setBgmVolume(volume: number): void {
+    const clamped = Number.isFinite(volume)
+      ? Math.max(0, Math.min(1, volume))
+      : 1;
+    if (clamped === this.bgmVolume) return;
+    this.bgmVolume = clamped;
+    this.syncVolume(160);
   }
 
   isMuted(): boolean {

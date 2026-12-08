@@ -1,5 +1,13 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { FastForward, Film, Lock, Play, Volume2, VolumeX } from 'lucide-react';
+import {
+  FastForward,
+  Film,
+  Lock,
+  Play,
+  ScrollText,
+  Volume2,
+  VolumeX,
+} from 'lucide-react';
 import type { InventoryItem, VideoNode } from '../core/types';
 import { assetPreloader } from '../core/AssetPreloader';
 import { resolveAssetUrl } from '../scene/gltfLoader';
@@ -10,7 +18,12 @@ interface VideoStageProps {
   sanity: number;
   inventory: string[];
   audioMuted?: boolean;
+  /** 影片音量（0..1），实时作用于 <video> 元素的 volume */
+  videoVolume?: number;
+  /** 系统菜单打开期间暂停播片 */
+  paused?: boolean;
   onToggleAudio?: () => void;
+  onOpenMenu?: () => void;
   getItemInfo?: (id: string) => InventoryItem | undefined;
   onProgress: (progress01: number) => void;
   onEnded: (lastFrameDataUrl?: string | null) => void;
@@ -23,7 +36,10 @@ export const VideoStage: React.FC<VideoStageProps> = ({
   sanity,
   inventory,
   audioMuted = false,
+  videoVolume = 1,
+  paused = false,
   onToggleAudio,
+  onOpenMenu,
   getItemInfo,
   onProgress,
   onEnded,
@@ -93,6 +109,29 @@ export const VideoStage: React.FC<VideoStageProps> = ({
       video.pause();
     };
   }, [nodeId, resolvedSrc, videoError]);
+
+  // Keep <video> volume / mute in sync with the audio settings (also covers browsers that ignore
+  // the muted attribute when it only changes after the element has started playing)
+  useEffect(() => {
+    const video = videoRef.current;
+    if (!video) return;
+    video.volume = Math.max(0, Math.min(1, videoVolume));
+    video.muted = audioMuted;
+  }, [audioMuted, videoVolume, resolvedSrc, videoError]);
+
+  // Pause while the system menu is open, resume afterwards
+  useEffect(() => {
+    const video = videoRef.current;
+    if (!video || videoError || showChoices) return;
+    if (paused) {
+      video.pause();
+      return;
+    }
+    if (video.paused) {
+      const playPromise = video.play();
+      playPromise?.catch(() => setNeedsManualPlay(true));
+    }
+  }, [paused, videoError, showChoices, resolvedSrc]);
 
   // Simulated cinema reel fallback when `.mp4` hasn't been placed in `public/videos/` yet
   useEffect(() => {
@@ -241,6 +280,17 @@ export const VideoStage: React.FC<VideoStageProps> = ({
                   title={audioMuted ? '取消静音' : '静音'}
                 >
                   {audioMuted ? <VolumeX size={14} /> : <Volume2 size={14} />}
+                </button>
+              )}
+              {onOpenMenu && (
+                <button
+                  type="button"
+                  className="df-ghost-btn"
+                  onClick={onOpenMenu}
+                  title="圣堂卷宗 / 系统菜单 (Esc)"
+                >
+                  <ScrollText size={14} />
+                  <span>卷宗</span>
                 </button>
               )}
               <button

@@ -56,7 +56,7 @@ def subtitles(raw, shot, duration):
             start, end = lo, hi
         else:
             print(f"{shot['id']} {start:g}s: 未检出可靠活动，采用分镜时间窗，请核听", file=sys.stderr)
-        name = VOICES[line["voice"]][0]
+        name = "守墓大祭司" if line["voice"] == "high_priest" else VOICES[line["voice"]][0]
         if end > start:
             cues.append((start, end, name, line["text"]))
     return cues
@@ -76,9 +76,8 @@ def output_cues(cues, duration, loop):
     return sorted(result)
 
 
-def mix_audio(raw, score, ambience, duration, loop, cues, tmp):
+def mix_audio(raw, score, ambience, duration, loop, cues, tmp, target):
     length = duration - FADE if loop else duration
-    target = -22 if loop else -15.5
     args = ["-i", raw, "-stream_loop", "-1", "-i", score]
     if ambience:
         args += ["-stream_loop", "-1", "-i", ambience]
@@ -136,13 +135,41 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
     path.write_text(header + "\n".join(rows) + "\n", encoding="utf-8")
 
 
+def verify_loudness(game, wav, norm, length, target):
+    gain = 0.0
+    for attempt in range(3):
+        report = ffmpeg(["-i", game, "-vn", "-af", "loudnorm=print_format=json",
+                         "-f", "null", "-"], log=True)
+        stats = json.loads(report[report.rindex("{"):report.rindex("}") + 1])
+        loudness = float(stats["input_i"])
+        if not math.isfinite(loudness):
+            raise ValueError(f"{game}: 成片响度无法测量")
+        error = target - loudness
+        if abs(error) <= 0.5:
+            return loudness
+        if attempt == 2:
+            break
+
+        # Re-encode from the premix each time, retaining the first pass's video.
+        gain += error
+        print(f"{game.name}  {loudness:.2f} LUFS  第 {attempt + 1} 次增益修正 {error:+.2f} dB")
+        corrected = game.with_suffix(".adjusted.mp4")
+        limiter = "aresample=192000,alimiter=limit=0.841395:level=false:latency=true,aresample=48000"
+        ffmpeg(["-i", game, "-i", wav, "-map", "0:v:0", "-map", "1:a:0", "-c:v", "copy",
+                "-af", f"{norm},volume={gain:.3f}dB,{limiter}", "-t", f"{length:.6f}",
+                "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", corrected])
+        corrected.replace(game)
+    raise ValueError(f"{game}: 成片响度超差 {loudness:.2f} LUFS")
+
+
 def render(shot, raw, score, ambience, tmp, game, preview):
     _, duration = inspect_raw(raw, shot)
     loop = shot["type"] == "loop"
     length = duration - FADE if loop else duration
     original = subtitles(raw, shot, duration)
     cues = output_cues(original, duration, loop)
-    wav, norm = mix_audio(raw, score, ambience, duration, loop, original, tmp)
+    target_lufs = -22 if loop else -15.5
+    wav, norm = mix_audio(raw, score, ambience, duration, loop, original, tmp, target_lufs)
     fit = ("scale=1920:1080:force_original_aspect_ratio=decrease:force_divisible_by=2,"
            "pad=1920:1080:(ow-iw)/2:(oh-ih)/2,setsar=1")
     if loop:
@@ -156,6 +183,7 @@ def render(shot, raw, score, ambience, tmp, game, preview):
     encode = ["-c:v", "libx264", "-crf", "20", "-preset", "fast", "-pix_fmt", "yuv420p"]
     ffmpeg(["-i", raw, "-i", wav, *video, "-map", "1:a:0", "-af", norm,
             "-t", f"{length:.6f}", *encode, "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", game])
+    loudness = verify_loudness(game, wav, norm, length, target_lufs)
     if cues:
         write_ass(tmp / "dialogue.ass", cues)
         ffmpeg(["-i", game, "-map", "0:v:0", "-map", "0:a:0", "-vf", "ass=dialogue.ass", *encode,
@@ -170,11 +198,6 @@ def render(shot, raw, score, ambience, tmp, game, preview):
             raise ValueError(f"{target}: 编码规格不符")
         if any(abs(float(s["duration"]) - length) > 0.1 for s in (video, audio)):
             raise ValueError(f"{target}: 音视频轨时长与预期 {length:.3f}s 不符")
-    # The preview copies this exact AAC track, including when no dialogue is present.
-    report = ffmpeg(["-i", game, "-vn", "-af", "loudnorm=print_format=json", "-f", "null", "-"], log=True)
-    loudness = float(json.loads(report[report.rindex("{"):report.rindex("}") + 1])["input_i"])
-    if not math.isfinite(loudness) or abs(loudness - (-22 if loop else -15.5)) > 0.5:
-        raise ValueError(f"{game}: 成片响度超差 {loudness:.2f} LUFS")
     print(f"{shot['id']}  {length:.3f}s  {loudness:.2f} LUFS")
     return [{"start": round(a, 3), "end": round(b, 3), "text": f"{name}：{text}"} for a, b, name, text in cues]
 

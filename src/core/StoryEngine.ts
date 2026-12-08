@@ -2,9 +2,14 @@ import { create } from 'zustand';
 import storyGraph from '../data/storyGraph.json';
 import { assetPreloader } from './AssetPreloader';
 import { platformBridge } from './PlatformBridge';
-import type { EnginePhase, InventoryItem, SaveState, StoryGraph, StoryNode } from './types';
+import type { EnginePhase, InventoryItem, SaveSlotSummary, SaveState, StoryGraph, StoryNode } from './types';
 
 const SAVE_KEY = 'dark_fantasy_fmv_save_v1';
+const SAVE_SLOTS = ['slot_1', 'slot_2', 'slot_3'].map((id, index) => ({
+  id, key: `${SAVE_KEY}_${id}`, label: `存档 ${index + 1}`,
+}));
+const AUDIO_KEY = 'dark_fantasy_audio_prefs_v1';
+const DEFAULT_AUDIO = { bgmVolume: 0.75, videoVolume: 1 };
 const MAX_SANITY = 100;
 const DEFAULT_WANTED_LEVEL = 1;
 const DEFAULT_CURRENCY = 48_219;
@@ -20,6 +25,8 @@ interface StoryStore {
   graph: StoryGraph;
   currentNodeId: string;
   phase: EnginePhase;
+  /** Use as the video stage key to restart playback and subtitles on same-node re-entry. */
+  nodeEntryVersion: number;
   visitedNodes: string[];
   inventory: string[];
   sanity: number;
@@ -34,15 +41,25 @@ interface StoryStore {
   inspectingItemId: string | null;
   lastVideoFrameDataUrl: string | null;
   hasSave: boolean;
+  bgmVolume: number;
+  videoVolume: number;
   notification: string | null;
   preloadedAt60ForNode: string | null;
   startNewGame(): void;
   loadGame(): boolean;
   saveGame(): void;
   resetSave(): void;
+  saveToSlot(slotId: string): boolean;
+  loadFromSlot(slotId: string): boolean;
+  deleteSlot(slotId: string): void;
+  listSaveSlots(): Array<SaveSlotSummary | null>;
+  jumpToNode(nodeId: string): void;
+  getAllChapterNodes(): Array<{ id: string; title: string; type: StoryNode['type']; visited: boolean }>;
+  setBgmVolume(v: number): void;
+  setVideoVolume(v: number): void;
   getCurrentNode(): StoryNode | undefined;
   getItemInfo(itemId: string): InventoryItem | undefined;
-  goToNode(nodeId: string, opts?: { captureFrame?: string | null; useDissolve?: boolean }): void;
+  goToNode(nodeId: string, opts?: { captureFrame?: string | null; useDissolve?: boolean; clearOverlays?: boolean }): void;
   onVideoProgress(progress01: number): void;
   onVideoEnded(lastFrameDataUrl?: string | null): void;
   selectVideoChoice(choiceId: string): void;
@@ -68,7 +85,7 @@ const resetSceneState = {
 function newProgress(currentNodeId: string) {
   return {
     currentNodeId,
-    visitedNodes: [] as string[],
+    visitedNodes: [currentNodeId],
     inventory: [] as string[],
     sanity: MAX_SANITY,
     maxSanity: MAX_SANITY,
@@ -125,14 +142,43 @@ function prepareNodeAssets(nodeId: string, node: StoryNode, graph: StoryGraph): 
   if (node.type === 'interactive_video') void assetPreloader.preloadForNode(nodeId, graph);
 }
 
-function readSave(graph: StoryGraph): SaveState | null {
+function findSlot(id: string) {
+  return SAVE_SLOTS.find(slot => slot.id === id);
+}
+
+function clampVolume(value: unknown, fallback: number): number {
+  return typeof value === 'number' && !Number.isNaN(value)
+    ? Math.max(0, Math.min(1, value)) : fallback;
+}
+
+function readAudioPrefs(): typeof DEFAULT_AUDIO {
   try {
-    const raw = platformBridge.readStorage(SAVE_KEY);
+    const prefs = JSON.parse(platformBridge.readStorage(AUDIO_KEY) ?? 'null');
+    return {
+      bgmVolume: clampVolume(prefs?.bgmVolume, DEFAULT_AUDIO.bgmVolume),
+      videoVolume: clampVolume(prefs?.videoVolume, DEFAULT_AUDIO.videoVolume),
+    };
+  } catch {
+    return DEFAULT_AUDIO;
+  }
+}
+
+function updateAudio(state: StoryStore, channel: keyof typeof DEFAULT_AUDIO, value: number) {
+  const audio = { bgmVolume: state.bgmVolume, videoVolume: state.videoVolume };
+  audio[channel] = clampVolume(value, audio[channel]);
+  platformBridge.writeStorage(AUDIO_KEY, JSON.stringify(audio));
+  return audio;
+}
+
+function readSave(graph: StoryGraph, key = SAVE_KEY): SaveState | null {
+  try {
+    const raw = platformBridge.readStorage(key);
     if (!raw) return null;
     const save: Partial<SaveState> | null = JSON.parse(raw);
     if (
       !save || typeof save.currentNodeId !== 'string' || !getNode(graph, save.currentNodeId) ||
-      !Array.isArray(save.visitedNodes) || !save.visitedNodes.every((id) => typeof id === 'string') ||
+      (save.visitedNodes !== undefined && (!Array.isArray(save.visitedNodes) ||
+        !save.visitedNodes.every((id) => typeof id === 'string'))) ||
       !Array.isArray(save.inventory) || !save.inventory.every((id) => typeof id === 'string') ||
       typeof save.sanity !== 'number' || !Number.isFinite(save.sanity) ||
       typeof save.maxSanity !== 'number' || !Number.isFinite(save.maxSanity) || save.maxSanity <= 0 ||
@@ -140,17 +186,63 @@ function readSave(graph: StoryGraph): SaveState | null {
       !Object.values(save.flags).every((flag) => typeof flag === 'boolean') ||
       typeof save.timestamp !== 'number' || !Number.isFinite(save.timestamp)
     ) return null;
+    save.visitedNodes = [...new Set([...(save.visitedNodes ?? []), save.currentNodeId])];
     return save as SaveState;
   } catch {
     return null;
   }
 }
 
+function restoreProgress(graph: StoryGraph, save: SaveState, node: StoryNode) {
+  const { currentNodeId, visitedNodes, inventory, sanity, flags, wantedLevel, currency } = save;
+  const maxSanity = Math.min(save.maxSanity, MAX_SANITY);
+  const defaultWantedLevel = node.type === 'interactive_video'
+    ? node.wantedLevel ?? DEFAULT_WANTED_LEVEL
+    : DEFAULT_WANTED_LEVEL;
+  const savedOutfitId = typeof save.activeOutfitId === 'string' ? save.activeOutfitId : null;
+  const restoredOutfitId = savedOutfitId === null
+    ? null
+    : LEGACY_OUTFIT_IDS.get(savedOutfitId) ?? savedOutfitId;
+  const { activeMission, activeOutfitId } = getNodePresentation(node, restoredOutfitId);
+  prepareNodeAssets(currentNodeId, node, graph);
+  return {
+    ...resetSceneState,
+    currentNodeId,
+    visitedNodes,
+    inventory,
+    sanity: clampSanity(sanity, maxSanity),
+    maxSanity,
+    flags,
+    wantedLevel: clampWantedLevel(typeof wantedLevel === 'number' && Number.isFinite(wantedLevel)
+      ? wantedLevel
+      : defaultWantedLevel),
+    currency: typeof currency === 'number' && Number.isFinite(currency) ? currency : DEFAULT_CURRENCY,
+    activeMission,
+    activeOutfitId,
+    missionBanner: null,
+    phase: node.type,
+    notification: null,
+  };
+}
+
+function writeSave(key: string, state: StoryStore): boolean {
+  const { currentNodeId, visitedNodes, inventory, sanity, maxSanity, flags, wantedLevel, currency, activeOutfitId } = state;
+  const save: SaveState = {
+    currentNodeId, visitedNodes, inventory, sanity, maxSanity, flags,
+    wantedLevel, currency, activeOutfitId, timestamp: Date.now(),
+  };
+  const raw = JSON.stringify(save);
+  platformBridge.writeStorage(key, raw);
+  return platformBridge.readStorage(key) === raw;
+}
+
 export const useStoryStore = create<StoryStore>((set, get) => ({
   graph,
   ...newProgress(graph.initialNode),
   ...resetSceneState,
+  ...readAudioPrefs(),
   phase: 'title',
+  nodeEntryVersion: 0,
   hasSave: readSave(graph) !== null,
   notification: null,
 
@@ -163,13 +255,13 @@ export const useStoryStore = create<StoryStore>((set, get) => ({
     prepareNodeAssets(graph.initialNode, node, graph);
     set({
       ...progress,
+      nodeEntryVersion: get().nodeEntryVersion + 1,
       ...resetSceneState,
       ...getArrivalStats(node, progress.wantedLevel, progress.currency),
       activeMission,
       activeOutfitId,
       missionBanner: completeMission ?? null,
       phase: node.type,
-      visitedNodes: [graph.initialNode],
       notification: null,
     });
     saveGame();
@@ -183,48 +275,12 @@ export const useStoryStore = create<StoryStore>((set, get) => ({
       set({ hasSave: false });
       return false;
     }
-    const { currentNodeId, visitedNodes, inventory, sanity, flags, wantedLevel, currency } = save;
-    const maxSanity = Math.min(save.maxSanity, MAX_SANITY);
-    const defaultWantedLevel = node.type === 'interactive_video'
-      ? node.wantedLevel ?? DEFAULT_WANTED_LEVEL
-      : DEFAULT_WANTED_LEVEL;
-    const savedOutfitId = typeof save.activeOutfitId === 'string' ? save.activeOutfitId : null;
-    const restoredOutfitId = savedOutfitId === null
-      ? null
-      : LEGACY_OUTFIT_IDS.get(savedOutfitId) ?? savedOutfitId;
-    const { activeMission, activeOutfitId } = getNodePresentation(node, restoredOutfitId);
-    prepareNodeAssets(currentNodeId, node, graph);
-    set({
-      ...resetSceneState,
-      currentNodeId,
-      visitedNodes,
-      inventory,
-      sanity: clampSanity(sanity, maxSanity),
-      maxSanity,
-      flags,
-      wantedLevel: clampWantedLevel(typeof wantedLevel === 'number' && Number.isFinite(wantedLevel)
-        ? wantedLevel
-        : defaultWantedLevel),
-      currency: typeof currency === 'number' && Number.isFinite(currency) ? currency : DEFAULT_CURRENCY,
-      activeMission,
-      activeOutfitId,
-      missionBanner: null,
-      phase: node.type,
-      hasSave: true,
-      notification: null,
-    });
+    set({ ...restoreProgress(graph, save, node), nodeEntryVersion: get().nodeEntryVersion + 1, hasSave: true });
     return true;
   },
 
   saveGame() {
-    const { currentNodeId, visitedNodes, inventory, sanity, maxSanity, flags, wantedLevel, currency, activeOutfitId, hasSave } = get();
-    const save: SaveState = {
-      currentNodeId, visitedNodes, inventory, sanity, maxSanity, flags,
-      wantedLevel, currency, activeOutfitId, timestamp: Date.now(),
-    };
-    const raw = JSON.stringify(save);
-    platformBridge.writeStorage(SAVE_KEY, raw);
-    if (!hasSave && platformBridge.readStorage(SAVE_KEY) === raw) {
+    if (writeSave(SAVE_KEY, get()) && !get().hasSave) {
       set({ hasSave: true });
     }
   },
@@ -232,6 +288,58 @@ export const useStoryStore = create<StoryStore>((set, get) => ({
   resetSave() {
     platformBridge.removeStorage(SAVE_KEY);
     set({ hasSave: false });
+  },
+
+  saveToSlot(slotId) {
+    const slot = findSlot(slotId);
+    return !!slot && writeSave(slot.key, get());
+  },
+
+  loadFromSlot(slotId) {
+    const { graph, saveGame } = get();
+    const slot = findSlot(slotId);
+    const save = slot && readSave(graph, slot.key);
+    if (!save) return false;
+    set({ ...restoreProgress(graph, save, graph.nodes[save.currentNodeId]), nodeEntryVersion: get().nodeEntryVersion + 1 });
+    saveGame();
+    return true;
+  },
+
+  deleteSlot(slotId) {
+    const slot = findSlot(slotId);
+    if (slot) platformBridge.removeStorage(slot.key);
+  },
+
+  listSaveSlots() {
+    const { graph } = get();
+    return SAVE_SLOTS.map(({ id, key, label }) => {
+      const save = readSave(graph, key);
+      return save && {
+        slotId: id, label, nodeId: save.currentNodeId,
+        nodeTitle: graph.nodes[save.currentNodeId].title,
+        sanity: clampSanity(save.sanity, Math.min(save.maxSanity, MAX_SANITY)),
+        inventoryCount: save.inventory.length, savedAt: save.timestamp,
+      };
+    });
+  },
+
+  jumpToNode(nodeId) {
+    get().goToNode(nodeId, { clearOverlays: true });
+  },
+
+  getAllChapterNodes() {
+    const { graph, visitedNodes } = get();
+    return Object.entries(graph.nodes).map(([id, { title, type }]) => ({
+      id, title, type, visited: visitedNodes.includes(id),
+    }));
+  },
+
+  setBgmVolume(v) {
+    set(updateAudio(get(), 'bgmVolume', v));
+  },
+
+  setVideoVolume(v) {
+    set(updateAudio(get(), 'videoVolume', v));
   },
 
   getCurrentNode() {
@@ -256,12 +364,14 @@ export const useStoryStore = create<StoryStore>((set, get) => ({
     set({
       ...resetSceneState,
       currentNodeId: nodeId,
+      nodeEntryVersion: get().nodeEntryVersion + 1,
       visitedNodes: visitedNodes.includes(nodeId) ? visitedNodes : [...visitedNodes, nodeId],
       sanity: clampSanity(sanity + (node.type === 'video' ? node.sanityDelta ?? 0 : 0), maxSanity),
       ...getArrivalStats(node, wantedLevel, currency),
       activeMission,
       activeOutfitId,
-      missionBanner: completeMission ?? missionBanner,
+      missionBanner: opts?.clearOverlays ? null : completeMission ?? missionBanner,
+      ...(opts?.clearOverlays && { notification: null }),
       phase: opts?.useDissolve && node.type === 'explore_3d' ? 'transition' : node.type,
       lastVideoFrameDataUrl: opts?.captureFrame ?? null,
     });

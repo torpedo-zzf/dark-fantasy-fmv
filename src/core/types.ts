@@ -144,3 +144,13 @@ export interface SaveState {
   currency?: number;
   activeOutfitId?: string | null;
 }
+
+export interface SaveSlotSummary {
+  slotId: string;
+  label: string;
+  nodeId: string;
+  nodeTitle: string;
+  sanity: number;
+  inventoryCount: number;
+  savedAt: number;
+}

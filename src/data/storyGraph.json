@@ -8,6 +8,20 @@
       "modelSrc": "/models/tripo_cursed_sword.glb",
       "lore": "守夜人曾将断剑嵌入祭坛，用来封住通往地底的门。"
     },
+    "brass_lantern": {
+      "id": "brass_lantern",
+      "name": "古铜提灯",
+      "modelSrc": "/models/brass_lantern.glb",
+      "description": "古铜提灯的灯罩蒙着海盐，火苗在铜缝间吐出幽蓝的舌。",
+      "lore": "守夜人用它照见回廊深处的潮痕，也照见不该上岸的影子。"
+    },
+    "censer_staff": {
+      "id": "censer_staff",
+      "name": "青铜香炉权杖",
+      "modelSrc": "/models/censer_staff.glb",
+      "description": "青铜香炉权杖的杖首垂着香炉，冷灰里仍压着未熄的祷词。",
+      "lore": "香炉曾熏过圣堂最后一夜，杖身却缠着海藻与无名者的指骨。"
+    },
     "ash_medallion": {
       "id": "ash_medallion",
       "name": "灰烬徽章",
@@ -105,12 +119,21 @@
           "icon": "pin",
           "x": 24,
           "y": 52,
-          "label": "直面守墓大祭司 · 开启暗门",
+          "label": "直面守墓大祭司",
           "grantItem": "rune_sword",
           "completeMission": "对峙触发 · 余烬审问",
           "wantedDelta": 2,
           "currencyDelta": 5000,
           "nextNode": "node_02b_priest_confrontation"
+        },
+        {
+          "id": "hs_inspect_lantern",
+          "icon": "inspect",
+          "x": 38,
+          "y": 72,
+          "label": "360° 检视古铜提灯",
+          "grantItem": "brass_lantern",
+          "inspectItem": "brass_lantern"
         }
       ],
       "preloadNext": [
@@ -133,10 +156,10 @@
           "y": 42,
           "label": "拔出祭坛上的符文断剑",
           "grantItem": "rune_sword",
-          "completeMission": "对峙触发 · 余烬审问",
+          "completeMission": "触剑惊动 · 大祭司阻拦",
           "wantedDelta": 2,
           "currencyDelta": 5000,
-          "nextNode": "node_02b_priest_confrontation"
+          "nextNode": "node_02c_sword_pull_intercept"
         },
         {
           "id": "hs_inspect_rune_sword",
@@ -167,7 +190,7 @@
         }
       ],
       "preloadNext": [
-        "node_02b_priest_confrontation",
+        "node_02c_sword_pull_intercept",
         "node_02_sanctuary_hub"
       ]
     },
@@ -200,6 +223,39 @@
         {
           "id": "heed_priest_retreat",
           "label": "遵从警告，转身退出圣堂",
+          "nextNode": "node_05_retreat_ending"
+        }
+      ]
+    },
+    "node_02c_sword_pull_intercept": {
+      "type": "video",
+      "title": "触剑惊动 · 大祭司阻拦",
+      "videoSrc": "/videos/sword_pull_intercept.mp4",
+      "subtitles": [
+        {
+          "start": 1.6,
+          "end": 6.4,
+          "text": "守墓大祭司：住手！拔出断剑，深渊将启。"
+        },
+        {
+          "start": 6.5,
+          "end": 9.926,
+          "text": "守夜人：这把剑今夜我必拔。"
+        }
+      ],
+      "preloadNext": [
+        "node_03_secret_door_video",
+        "node_05_retreat_ending"
+      ],
+      "choices": [
+        {
+          "id": "force_pull_rune_sword",
+          "label": "无视阻拦，强行拔出符文断剑",
+          "nextNode": "node_03_secret_door_video"
+        },
+        {
+          "id": "release_sword_retreat",
+          "label": "松手退后，暂离圣堂",
           "nextNode": "node_05_retreat_ending"
         }
       ]

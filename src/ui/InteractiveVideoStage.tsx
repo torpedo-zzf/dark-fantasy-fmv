@@ -11,6 +11,10 @@ interface InteractiveVideoStageProps {
   inventory: string[];
   wardrobeOpen: boolean;
   audioMuted: boolean;
+  /** 影片音量（0..1），实时作用于两个 <video> 槽位 */
+  videoVolume?: number;
+  /** 系统菜单 / 3D 检视打开期间暂停互动循环视频 */
+  paused?: boolean;
   onProgress: (progress01: number) => void;
   onInteractHotspot: (hotspotId: string) => void;
   onGamepadNav?: (action: 'up' | 'down' | 'confirm' | 'back') => void;
@@ -29,6 +33,8 @@ export const InteractiveVideoStage: React.FC<InteractiveVideoStageProps> = ({
   inventory,
   wardrobeOpen,
   audioMuted,
+  videoVolume = 1,
+  paused = false,
   onProgress,
   onInteractHotspot,
   onGamepadNav,
@@ -97,13 +103,30 @@ export const InteractiveVideoStage: React.FC<InteractiveVideoStageProps> = ({
     };
   }, [desiredSrc, activeSlot, slotSrcs.A, slotSrcs.B]);
 
-  // Ensure active slot is playing
+  // Keep both <video> slots' volume in sync with the audio settings
+  useEffect(() => {
+    for (const el of [videoARef.current, videoBRef.current]) {
+      if (el) el.volume = Math.max(0, Math.min(1, videoVolume));
+    }
+  }, [videoVolume, slotSrcs.A, slotSrcs.B]);
+
+  // Ensure active slot is playing (unless paused by the system menu / 3D inspector)
   useEffect(() => {
     const activeEl = activeSlot === 'A' ? videoARef.current : videoBRef.current;
-    if (activeEl) {
-      void activeEl.play().catch(() => {});
+    if (!activeEl) return;
+    if (paused) {
+      activeEl.pause();
+      return;
     }
-  }, [activeSlot, nodeId]);
+    void activeEl.play().catch(() => {});
+  }, [activeSlot, nodeId, paused]);
+
+  // Freeze the standby slot too while paused so a wardrobe swap cannot restart playback underneath
+  useEffect(() => {
+    if (!paused) return;
+    const standbyEl = activeSlot === 'A' ? videoBRef.current : videoARef.current;
+    standbyEl?.pause();
+  }, [paused, activeSlot]);
 
   const handleTimeUpdate = useCallback(
     (slot: 'A' | 'B') => {
