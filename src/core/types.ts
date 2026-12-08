@@ -83,6 +83,7 @@ export interface VideoHotspot {
   startTime?: number;
   endTime?: number;
   grantItem?: string;
+  inspectItem?: string;
   requiredItem?: string;
   sanityDelta?: number;
   wantedDelta?: number;

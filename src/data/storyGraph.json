@@ -139,6 +139,14 @@
           "nextNode": "node_02b_priest_confrontation"
         },
         {
+          "id": "hs_inspect_rune_sword",
+          "icon": "inspect",
+          "x": 64,
+          "y": 48,
+          "label": "360° 检视符文断剑",
+          "inspectItem": "rune_sword"
+        },
+        {
           "id": "hs_ash_medallion",
           "icon": "question",
           "x": 26,

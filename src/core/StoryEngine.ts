@@ -342,7 +342,9 @@ export const useStoryStore = create<StoryStore>((set, get) => ({
     if (phase !== 'interactive_video' || node?.type !== 'interactive_video') return;
     const hotspot = node.hotspots.find(({ id }) => id === hotspotId);
     if (!hotspot) return;
-    const { requiredItem, grantItem, sanityDelta, wantedDelta, currencyDelta, openWardrobe, completeMission, nextNode } = hotspot;
+    const { requiredItem, grantItem, inspectItem, sanityDelta, wantedDelta, currencyDelta, openWardrobe, completeMission } = hotspot;
+    const nextNode = inspectItem ? undefined : hotspot.nextNode;
+    const inspectingItemId = inspectItem ?? (nextNode ? undefined : grantItem);
     if (requiredItem && !inventory.includes(requiredItem)) {
       set({ notification: `需要 ${getItemInfo(requiredItem)?.name ?? requiredItem}` });
       return;
@@ -358,6 +360,7 @@ export const useStoryStore = create<StoryStore>((set, get) => ({
         inventory: [...inventory, acquired],
         notification: `获得 ${getItemInfo(acquired)?.name ?? acquired}`,
       }),
+      ...(inspectingItemId && { inspectingItemId }),
       ...(openWardrobe && { wardrobeOpen: true }),
       ...(completeMission && { activeMission: null, missionBanner: completeMission }),
     });
