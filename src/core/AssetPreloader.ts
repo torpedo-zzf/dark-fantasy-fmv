@@ -10,7 +10,15 @@ interface CachedAsset<T> {
 
 type Disposable = THREE.BufferGeometry | THREE.Material | THREE.Texture;
 
-const revokeVideoUrl = (url: string): void => URL.revokeObjectURL(url);
+function revokeVideoUrl(url: string): void {
+  // A node switch can evict the outgoing blob before React detaches its video element.
+  if (typeof document !== 'undefined' && Array.from(document.querySelectorAll('video'))
+    .some((video) => video.currentSrc === url || video.src === url)) {
+    setTimeout(() => revokeVideoUrl(url), 250);
+    return;
+  }
+  URL.revokeObjectURL(url);
+}
 
 function resolvePreloadUrl(src: string): string {
   const base = import.meta.env?.BASE_URL;
@@ -49,6 +57,7 @@ export class AssetPreloader {
 
   async preloadForNode(nodeId: string, graph: StoryGraph): Promise<void> {
     const node = graph.nodes[nodeId];
+    if (node?.type === 'video') this.videos.get(node.videoSrc)?.nodeIds.add(nodeId);
     const nextIds = node?.preloadNext ?? [];
     const targetIds = node?.type === 'interactive_video' ? [nodeId, ...nextIds] : nextIds;
     await Promise.all(targetIds.map((targetId) => {

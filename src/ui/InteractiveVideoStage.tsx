@@ -12,6 +12,36 @@ export const HOTSPOT_ZOOM_SCALE = 1.15;
 /** 推镜结束后等待 React 提交节点切换的拍数；若未切走（目标无效）则复位推镜 */
 const ZOOM_SETTLE_MS = 80;
 
+/** 尾帧衔接帧的最大宽度：1080p → 960×540 */
+const BRIDGE_FRAME_MAX_WIDTH = 960;
+/** 尾帧衔接帧的 JPEG 质量（叠化层上屏 ≤ 1s，无需全高清） */
+const BRIDGE_FRAME_JPEG_QUALITY = 0.72;
+
+/**
+ * 抓取 `<video>` 当前画面为 JPEG dataURL（零黑屏尾帧衔接用）。
+ *
+ * 性能：直接对 1920×1080 全高清画面同步 `toDataURL('image/jpeg', 0.92)` 会卡主线程 50~120ms，
+ * 正好砸在切镜瞬间。这里按比例降采样到最大宽度 960px + JPEG 0.72，编码耗时压到几毫秒；
+ * 衔接帧只在叠化层上停留不到 1 秒，轻微的画质损失不可见。
+ */
+export function captureVideoFrame(video: HTMLVideoElement | null): string | null {
+  if (!video || video.readyState < 2 || video.videoWidth === 0) return null;
+  try {
+    const ratio = Math.min(1, BRIDGE_FRAME_MAX_WIDTH / video.videoWidth);
+    const width = Math.max(1, Math.round(video.videoWidth * ratio));
+    const height = Math.max(1, Math.round(video.videoHeight * ratio));
+    const canvas = document.createElement('canvas');
+    canvas.width = width;
+    canvas.height = height;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return null;
+    ctx.drawImage(video, 0, 0, width, height);
+    return canvas.toDataURL('image/jpeg', BRIDGE_FRAME_JPEG_QUALITY);
+  } catch {
+    return null;
+  }
+}
+
 /** 推进热点推镜结束时交给 App 的尾帧衔接信息 */
 export interface HotspotBridge {
   /** 推镜结束瞬间抓取的当前帧（dataURL）；抓取失败为 `null` */
@@ -150,19 +180,9 @@ export const InteractiveVideoStage: React.FC<InteractiveVideoStageProps> = ({
 
   /** 抓取当前活跃槽位的画面，作为尾帧衔接帧交给 App */
   const captureActiveFrame = useCallback((): string | null => {
-    const video = activeSlot === 'A' ? videoARef.current : videoBRef.current;
-    if (!video || video.readyState < 2 || video.videoWidth === 0) return null;
-    try {
-      const canvas = document.createElement('canvas');
-      canvas.width = video.videoWidth;
-      canvas.height = video.videoHeight;
-      const ctx = canvas.getContext('2d');
-      if (!ctx) return null;
-      ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
-      return canvas.toDataURL('image/jpeg', 0.92);
-    } catch {
-      return null;
-    }
+    return captureVideoFrame(
+      activeSlot === 'A' ? videoARef.current : videoBRef.current
+    );
   }, [activeSlot]);
 
   /**

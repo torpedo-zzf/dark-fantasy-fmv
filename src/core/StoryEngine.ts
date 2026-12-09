@@ -140,8 +140,8 @@ function getArrivalStats(node: StoryNode, wantedLevel: number, currency: number)
 }
 
 function prepareNodeAssets(nodeId: string, node: StoryNode, graph: StoryGraph): void {
+  void assetPreloader.preloadForNode(nodeId, graph);
   assetPreloader.releaseUnusedAssets(nodeId, node.preloadNext);
-  if (node.type === 'interactive_video') void assetPreloader.preloadForNode(nodeId, graph);
 }
 
 function findSlot(id: string) {
@@ -373,7 +373,7 @@ export const useStoryStore = create<StoryStore>((set, get) => ({
       activeMission,
       activeOutfitId,
       missionBanner: opts?.clearOverlays ? null : completeMission ?? missionBanner,
-      ...(opts?.clearOverlays && { notification: null }),
+      notification: null,
       phase: opts?.useDissolve && node.type === 'explore_3d' ? 'transition' : node.type,
       lastVideoFrameDataUrl: opts?.captureFrame ?? null,
     });

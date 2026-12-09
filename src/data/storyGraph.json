@@ -187,13 +187,13 @@
       "videoSrc": "/videos/clue_oath_revelation.mp4",
       "subtitles": [
         {
-          "start": 0.483,
-          "end": 5.3,
+          "start": 0.45,
+          "end": 3.85,
           "text": "守夜人：徽章刻着十三，我姐姐的编号。"
         },
         {
-          "start": 5.5,
-          "end": 9.052,
+          "start": 4.45,
+          "end": 9.15,
           "text": "守夜人：她没死，就在这门后。"
         }
       ],
@@ -210,13 +210,13 @@
       "videoSrc": "/videos/sword_pull_intercept.mp4",
       "subtitles": [
         {
-          "start": 1.6,
-          "end": 6.4,
+          "start": 5.10,
+          "end": 8.25,
           "text": "守墓大祭司：住手！拔出断剑，深渊将启。"
         },
         {
-          "start": 6.5,
-          "end": 9.926,
+          "start": 8.45,
+          "end": 10.00,
           "text": "守夜人：这把剑今夜我必拔。"
         }
       ],
@@ -288,13 +288,13 @@
       "videoSrc": "/videos/secret_door_awakening.mp4",
       "subtitles": [
         {
-          "start": 3.6,
-          "end": 5.1,
+          "start": 3.85,
+          "end": 5.05,
           "text": "守夜人：封印松动了——"
         },
         {
-          "start": 5.5,
-          "end": 9.5,
+          "start": 5.60,
+          "end": 9.95,
           "text": "守夜人：断剑离石，沉没之门终将苏醒。"
         }
       ],
@@ -323,13 +323,13 @@
       "videoSrc": "/videos/below_ending.mp4",
       "subtitles": [
         {
-          "start": 0.7,
-          "end": 4.45,
+          "start": 0.80,
+          "end": 4.65,
           "text": "守夜人：灰烬未熄，圣堂深处的余火仍在等待。"
         },
         {
-          "start": 5.1,
-          "end": 9.65,
+          "start": 5.10,
+          "end": 9.90,
           "text": "守夜人：这一次，由守夜人亲自踏入深渊。"
         }
       ],

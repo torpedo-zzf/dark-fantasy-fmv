@@ -92,11 +92,12 @@ interface Mote {
 const TAU = Math.PI * 2;
 const RAIN_POOL = 180;
 const MOTE_POOL = 84;
-const MAX_DPR = 1.5;
-/** 画布像素上限：约 2304×1296，避免 4K / 高 DPR 设备上整屏 clearRect 过重 */
-const MAX_PIXELS = 3_000_000;
-/** 帧预算：120Hz 屏降到 60fps，90Hz 屏保持 90fps */
-const FRAME_BUDGET_MS = 1000 / 75;
+/** DPR 上限：全屏 2D Canvas 每帧都要重新合成，1.25 已足够让 1px 雨丝保持锐利 */
+const MAX_DPR = 1.25;
+/** 画布像素上限（仅在 1440p / 4K 等超大画布上生效），避免整屏 clearRect 与雾团贴图填充过重 */
+const MAX_PIXELS = 4_200_000;
+/** 帧预算：氛围层是低频的远景雨雾，30fps 足以骗过眼睛，把主线程与合成线程让给视频转场 */
+const FRAME_BUDGET_MS = 1000 / 30;
 const MOOD_BLEND_SECONDS = 1.5;
 
 /** 远 / 中 / 近三层雨丝的速度、长度、亮度与线宽 */
@@ -246,7 +247,8 @@ export const AtmosphereOverlay: React.FC<AtmosphereOverlayProps> = ({ track }) =
       rafId = requestAnimationFrame(frame);
       const elapsed = now - last;
       if (elapsed < FRAME_BUDGET_MS) return;
-      last = now;
+      // 保留溢出时间，避免在 60Hz 屏上「33ms / 50ms」交替而抖动到约 24fps
+      last = now - (elapsed % FRAME_BUDGET_MS);
       const dt = Math.min(0.05, elapsed / 1000) * motionScale;
       time += dt;
 

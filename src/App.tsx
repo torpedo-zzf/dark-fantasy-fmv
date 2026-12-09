@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import type { CSSProperties, ReactNode } from 'react';
+import type { ReactNode } from 'react';
 import { useStoryStore } from './core/StoryEngine';
 import { sanctuaryAudio } from './scene/ambientAudio';
 import { AtmosphereOverlay } from './scene/AtmosphereOverlay';
@@ -33,7 +33,10 @@ interface BridgeFrame {
 
 /** 新视频首帧迟迟未就绪时的兜底揭开时间 */
 const BRIDGE_SAFETY_MS = 650;
-/** 叠化动画（0.65s）事件丢失时的兜底清理时间 */
+/** 尾帧叠化时长（0.65s） */
+const BRIDGE_DISSOLVE_MS = 650;
+const BRIDGE_DISSOLVE_EASING = 'cubic-bezier(0.4, 0, 0.2, 1)';
+/** 叠化动画事件丢失时的兜底清理时间 */
 const BRIDGE_CLEANUP_MS = 900;
 
 export default function App() {
@@ -102,6 +105,7 @@ export default function App() {
   const [bridgeDissolving, setBridgeDissolving] = useState(false);
   const bridgeTimerRef = useRef(0);
   const bridgePendingRef = useRef(false);
+  const bridgeImgRef = useRef<HTMLImageElement | null>(null);
   // 黑幕只在「无尾帧衔接」的入口重播；有衔接时保持旧 key，避免叠化之上再闪暗场
   const [curtainKey, setCurtainKey] = useState('curtain-init');
   const lastEntryRef = useRef<string | null>(null);
@@ -240,6 +244,35 @@ export default function App() {
 
   useEffect(() => clearBridgeTimer, [clearBridgeTimer]);
 
+  /**
+   * 尾帧叠化：只驱动 `opacity` + `transform`（纯合成器属性，Web Animations 在合成线程执行）。
+   * 刻意不走 `index.css` 的 `.is-dissolving` 关键帧——其中仍带 `filter: blur()`，
+   * 整屏滤镜动画会让转场在主线程 / 合成线程上掉帧。
+   */
+  useEffect(() => {
+    if (!bridgeDissolving) return;
+    const img = bridgeImgRef.current;
+    if (!img) return;
+    const fromScale = bridgeFrame?.fromScale ?? 1;
+    const toScale = fromScale > 1 ? 1.19 : 1.03;
+    const animation = img.animate(
+      [
+        { opacity: 1, transform: `scale(${fromScale})` },
+        { opacity: 0, transform: `scale(${toScale})` },
+      ],
+      {
+        duration: BRIDGE_DISSOLVE_MS,
+        easing: BRIDGE_DISSOLVE_EASING,
+        fill: 'forwards',
+      }
+    );
+    animation.onfinish = dismissBridge;
+    return () => {
+      animation.onfinish = null;
+      animation.cancel();
+    };
+  }, [bridgeDissolving, bridgeFrame, dismissBridge]);
+
   // 节点 / 阶段入口（在浏览器绘制前执行）：决定走「尾帧衔接」还是「黑幕揭幕」
   useLayoutEffect(() => {
     const entryKey = `${currentNodeId}-${nodeEntryVersion}-${phase}`;
@@ -350,6 +383,21 @@ export default function App() {
     ]
   );
 
+  /**
+   * 抉择切出：VideoStage 不会走 `onEnded`，所以先把抉择面板下定格的本段最后一帧写入 store，
+   * `selectVideoChoice → goToNode` 才能带上正确的尾帧衔接帧；
+   * 否则会沿用「上一段」视频的旧帧，切镜瞬间闪回旧画面（观感上像重复播放）。
+   */
+  const handleSelectChoice = useCallback(
+    (choiceId: string, lastFrameDataUrl?: string | null) => {
+      if (lastFrameDataUrl) {
+        useStoryStore.setState({ lastVideoFrameDataUrl: lastFrameDataUrl });
+      }
+      selectVideoChoice(choiceId);
+    },
+    [selectVideoChoice]
+  );
+
   let content: ReactNode;
   if (phase === 'title') {
     content = (
@@ -435,7 +483,7 @@ export default function App() {
             onFirstFrameReady={revealBridge}
             onProgress={onVideoProgress}
             onEnded={onVideoEnded}
-            onSelectChoice={selectVideoChoice}
+            onSelectChoice={handleSelectChoice}
           />
         )}
 
@@ -443,22 +491,19 @@ export default function App() {
             first frame is decoded, then dissolves out over 0.65s (opacity 1 -> 0 + slight scale) */}
         {bridgeFrame && (
           <img
-            className={`df-bridge-frame is-${bridgeFrame.fit} ${
-              bridgeDissolving ? 'is-dissolving' : ''
-            }`}
+            ref={bridgeImgRef}
+            className={`df-bridge-frame is-${bridgeFrame.fit}`}
             src={bridgeFrame.src}
             alt=""
             aria-hidden="true"
             draggable={false}
-            style={
-              {
-                transformOrigin: `${bridgeFrame.originX}% ${bridgeFrame.originY}%`,
-                '--df-bridge-from': bridgeFrame.fromScale,
-                '--df-bridge-to': bridgeFrame.fromScale > 1 ? 1.19 : 1.03,
-                '--df-bridge-blur': bridgeFrame.fromScale > 1 ? '1.4px' : '0px',
-              } as CSSProperties
-            }
-            onAnimationEnd={dismissBridge}
+            style={{
+              transformOrigin: `${bridgeFrame.originX}% ${bridgeFrame.originY}%`,
+              transform: `scale(${bridgeFrame.fromScale})`,
+              // 叠化只走 opacity / transform：内联覆盖 CSS 里的 filter: blur()，并提前提升为独立合成层
+              filter: 'none',
+              willChange: 'opacity, transform',
+            }}
           />
         )}
 
