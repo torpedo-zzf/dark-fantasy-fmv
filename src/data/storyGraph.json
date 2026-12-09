@@ -32,6 +32,7 @@
   },
   "nodes": {
     "node_01_intro_video": {
+      "bgmTrack": "explore",
       "type": "video",
       "title": "沉没圣堂的守夜人",
       "videoSrc": "/videos/intro_opening_cutscene.mp4",
@@ -53,6 +54,7 @@
       "nextNode": "node_02_sanctuary_hub"
     },
     "node_02_sanctuary_hub": {
+      "bgmTrack": "explore",
       "type": "interactive_video",
       "title": "沉没圣堂 · 守夜人广场",
       "missionTitle": "第一章 · 踏入圣堂",
@@ -119,6 +121,7 @@
       ]
     },
     "node_02_altar_explore": {
+      "bgmTrack": "explore",
       "type": "interactive_video",
       "title": "近距检视 · 破败祭坛",
       "missionTitle": "第一章 · 祭坛寻踪",
@@ -178,6 +181,7 @@
       ]
     },
     "node_02a_clue_revelation": {
+      "bgmTrack": "explore",
       "type": "video",
       "title": "编号十三 · 失踪的真相",
       "videoSrc": "/videos/clue_oath_revelation.mp4",
@@ -200,6 +204,7 @@
       "nextNode": "node_02_altar_explore"
     },
     "node_02c_sword_pull_intercept": {
+      "bgmTrack": "confrontation",
       "type": "video",
       "title": "触剑惊动 · 大祭司阻拦",
       "videoSrc": "/videos/sword_pull_intercept.mp4",
@@ -221,6 +226,7 @@
       "nextNode": "node_02b_priest_confrontation"
     },
     "node_02b_priest_confrontation": {
+      "bgmTrack": "confrontation",
       "type": "video",
       "title": "余烬审问 · 守墓大祭司的对峙",
       "videoSrc": "/videos/priest_confrontation.mp4",
@@ -242,6 +248,7 @@
       "nextNode": "node_02d_priest_secret_truth"
     },
     "node_02d_priest_secret_truth": {
+      "bgmTrack": "confrontation",
       "type": "video",
       "title": "禁忌真相 · 门后的守夜人",
       "videoSrc": "/videos/priest_secret_truth.mp4",
@@ -275,6 +282,7 @@
       ]
     },
     "node_03_secret_door_video": {
+      "bgmTrack": "abyss",
       "type": "video",
       "title": "暗门苏醒",
       "videoSrc": "/videos/secret_door_awakening.mp4",
@@ -309,6 +317,7 @@
       ]
     },
     "node_04_below_ending": {
+      "bgmTrack": "abyss",
       "type": "video",
       "title": "踏入深渊",
       "videoSrc": "/videos/below_ending.mp4",
@@ -330,24 +339,26 @@
       ]
     },
     "node_04b_abyss_hook": {
+      "bgmTrack": "abyss",
       "type": "video",
       "title": "第一章完 · 地底余火",
       "videoSrc": "/videos/abyss_cliffhanger_hook.mp4",
       "subtitles": [
         {
-          "start": 1.291,
-          "end": 3.472,
+          "start": 2.655,
+          "end": 4.772,
           "text": "守夜人：那盏灯三年前就该灭了。"
         },
         {
-          "start": 6.785,
-          "end": 8.433,
+          "start": 7.354,
+          "end": 8.878,
           "text": "守夜人：谁在下面提着它？"
         }
       ],
       "preloadNext": []
     },
     "node_05_retreat_ending": {
+      "bgmTrack": "abyss",
       "type": "video",
       "title": "结局 · 带走断剑的人",
       "videoSrc": "/videos/retreat_ending.mp4",

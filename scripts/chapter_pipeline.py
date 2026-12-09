@@ -28,6 +28,8 @@ def main():
     parser.add_argument("stage", choices=["validate", "generate", "mix", "run"])
     parser.add_argument("manifest", type=Path)
     parser.add_argument("--dry-run", action="store_true", help="离线打印 H3 请求")
+    parser.add_argument("--no-grade", action="store_true", help="混音导出时关闭全章暗黑哥特电影调色")
+    parser.add_argument("--no-bgm", action="store_true", help="混音导出时仅保留同期声与环境底床")
     parser.add_argument("--jobs", type=int, default=2, help="并行 H3 任务数")
     parser.add_argument("--polish-dialogue", action="store_true")
     parser.add_argument("--output", type=Path, help="保存通过校验的润色配置")
@@ -65,7 +67,7 @@ def main():
             if args.stage in ("generate", "run"):
                 generate(doc, anchors, work, config, args.jobs, False)
             if args.stage in ("mix", "run"):
-                mix(doc, work, publish)
+                mix(doc, work, publish, grade=not args.no_grade, bgm=not args.no_bgm)
     except Exception as exc:
         detail = h3.http_error(exc) if isinstance(exc, HTTPError) else str(exc)
         parser.exit(1, "失败: " + h3.redact(detail, config) + "\n")

@@ -79,15 +79,17 @@ def check_manifest(doc):
         for ref in refs:
             kind = ref["kind"]
             p = (anchors / ref["file"]).resolve()
-            if kind not in ("character", "scene", "prop") or ref.get("role", "reference_image") != "reference_image":
+            if kind not in ("character", "scene", "prop", "prev_last_frame") or ref.get("role", "reference_image") != "reference_image":
                 raise ValueError(f"{sid}: 无效参考图类型或 role")
+            if kind == "prev_last_frame" and kind in kinds:
+                raise ValueError(f"{sid}: 只能指定一张开场对齐的上一镜尾帧")
             if not p.is_relative_to(anchors) or not p.is_file() or p.suffix.lower() not in (".png", ".jpg", ".jpeg"):
                 raise ValueError(f"{sid}: 参考图必须是 anchor_dir 内的 PNG/JPEG 文件: {p}")
             if p in files:
                 raise ValueError(f"{sid}: 重复参考图 {p}")
             kinds.add(kind)
             files.add(p)
-        if shot["type"] == "cutscene" and kinds != {"character", "scene", "prop"}:
+        if shot["type"] == "cutscene" and not {"character", "scene", "prop"} <= kinds:
             raise ValueError(f"{sid}: 过场需要角色三视图、场景四视角总卡、单件道具图")
         previous = 0
         if not isinstance(shot["dialogue"], list):

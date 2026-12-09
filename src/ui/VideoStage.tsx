@@ -25,6 +25,8 @@ interface VideoStageProps {
   onToggleAudio?: () => void;
   onOpenMenu?: () => void;
   getItemInfo?: (id: string) => InventoryItem | undefined;
+  /** 新节点首帧解码就绪（`loadeddata` / `playing`）：App 据此揭开尾帧衔接层 */
+  onFirstFrameReady?: () => void;
   onProgress: (progress01: number) => void;
   onEnded: (lastFrameDataUrl?: string | null) => void;
   onSelectChoice: (choiceId: string) => void;
@@ -41,6 +43,7 @@ export const VideoStage: React.FC<VideoStageProps> = ({
   onToggleAudio,
   onOpenMenu,
   getItemInfo,
+  onFirstFrameReady,
   onProgress,
   onEnded,
   onSelectChoice,
@@ -51,6 +54,14 @@ export const VideoStage: React.FC<VideoStageProps> = ({
   const [currentTime, setCurrentTime] = useState(0);
   const [showChoices, setShowChoices] = useState(false);
   const [needsManualPlay, setNeedsManualPlay] = useState(false);
+  const firstFrameReportedRef = useRef(false);
+
+  // 每个节点只上报一次首帧就绪（loadeddata 与 playing 谁先到谁触发）
+  const reportFirstFrame = useCallback(() => {
+    if (firstFrameReportedRef.current) return;
+    firstFrameReportedRef.current = true;
+    onFirstFrameReady?.();
+  }, [onFirstFrameReady]);
 
   // Lock the resolved source per nodeId so late-arriving preloader blob URLs never restart playback mid-video
   const resolvedSrc = useMemo(
@@ -92,6 +103,22 @@ export const VideoStage: React.FC<VideoStageProps> = ({
     onEnded(frame);
   }, [captureCurrentFrame, node.choices, onEnded]);
 
+  /**
+   * 请求播放；只有当 play() 被拒且视频确实仍停在暂停态时才弹出「手动播放闸门」。
+   * （StrictMode 开发态会「挂载 → 清理 pause() → 再挂载」，首个 play() 会因 pause() 被拒，
+   *   但随后的 play() 已成功——若直接弹闸门，会在开发模式下遮暗每一段过场。）
+   */
+  const requestPlay = useCallback((video: HTMLVideoElement) => {
+    const playPromise = video.play();
+    playPromise?.catch(() => {
+      window.setTimeout(() => {
+        if (videoRef.current === video && video.paused && !video.ended) {
+          setNeedsManualPlay(true);
+        }
+      }, 0);
+    });
+  }, []);
+
   // Autoplay attempt for real video (runs once per node mount)
   useEffect(() => {
     if (videoError) return;
@@ -99,16 +126,11 @@ export const VideoStage: React.FC<VideoStageProps> = ({
     if (!video) return;
 
     video.currentTime = 0;
-    const playPromise = video.play();
-    if (playPromise) {
-      playPromise.catch(() => {
-        setNeedsManualPlay(true);
-      });
-    }
+    requestPlay(video);
     return () => {
       video.pause();
     };
-  }, [nodeId, resolvedSrc, videoError]);
+  }, [nodeId, resolvedSrc, videoError, requestPlay]);
 
   // Keep <video> volume / mute in sync with the audio settings (also covers browsers that ignore
   // the muted attribute when it only changes after the element has started playing)
@@ -128,10 +150,9 @@ export const VideoStage: React.FC<VideoStageProps> = ({
       return;
     }
     if (video.paused) {
-      const playPromise = video.play();
-      playPromise?.catch(() => setNeedsManualPlay(true));
+      requestPlay(video);
     }
-  }, [paused, videoError, showChoices, resolvedSrc]);
+  }, [paused, videoError, showChoices, resolvedSrc, requestPlay]);
 
   // Simulated cinema reel fallback when `.mp4` hasn't been placed in `public/videos/` yet
   useEffect(() => {
@@ -194,6 +215,8 @@ export const VideoStage: React.FC<VideoStageProps> = ({
           crossOrigin="anonymous"
           onTimeUpdate={handleTimeUpdate}
           onEnded={handleFinish}
+          onLoadedData={reportFirstFrame}
+          onPlaying={reportFirstFrame}
           onError={() => setVideoError(true)}
         />
       ) : (

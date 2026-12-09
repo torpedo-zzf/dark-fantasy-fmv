@@ -1,4 +1,5 @@
 export type Vec3 = [number, number, number];
+export type BgmTrackId = 'explore' | 'confrontation' | 'abyss';
 
 export interface CameraPreset {
   position: Vec3;
@@ -43,6 +44,7 @@ export interface SubtitleCue {
 
 export interface VideoNode {
   type: 'video';
+  bgmTrack?: BgmTrackId;
   title: string;
   subtitle?: string;
   missionTitle?: string;
@@ -60,6 +62,7 @@ export interface VideoNode {
 
 export interface Explore3DNode {
   type: 'explore_3d';
+  bgmTrack?: BgmTrackId;
   title: string;
   subtitle?: string;
   missionTitle?: string;
@@ -109,6 +112,7 @@ export interface OutfitOption {
 
 export interface InteractiveVideoNode {
   type: 'interactive_video';
+  bgmTrack?: BgmTrackId;
   title: string;
   subtitle?: string;
   missionTitle?: string;

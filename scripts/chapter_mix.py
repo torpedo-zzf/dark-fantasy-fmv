@@ -14,6 +14,15 @@ from chapter_validate import FADE, VOICES, rooted, save_json
 import generate_h3_videos as h3
 
 
+# A single split-tone grade for the chapter. Preserve face luminance and keep
+# the grain after the loop dissolve so its texture stays even through the seam.
+DARK_GOTHIC_GRADE = (
+    "eq=contrast=1.025:brightness=-0.003:saturation=0.95,"
+    "colorbalance=rs=-0.018:gs=0.006:bs=0.016:rh=0.024:gh=0.009:bh=-0.018:pl=1,"
+    "format=yuv420p,noise=c0s=3:c0f=t"
+)
+
+
 def ffmpeg(args, cwd=None, log=False):
     result = subprocess.run(["ffmpeg", "-hide_banner", "-nostdin", "-y", "-loglevel",
                              "info" if log else "error", *map(str, args)],
@@ -78,18 +87,22 @@ def output_cues(cues, duration, loop):
 
 def mix_audio(raw, score, ambience, duration, loop, cues, tmp, target):
     length = duration - FADE if loop else duration
-    args = ["-i", raw, "-stream_loop", "-1", "-i", score]
+    args = ["-i", raw]
     if ambience:
         args += ["-stream_loop", "-1", "-i", ambience]
     else:
         args += ["-f", "lavfi", "-i", "anoisesrc=color=brown:amplitude=0.05:seed=42:r=48000"]
     fmt = f"aresample=48000,aformat=sample_fmts=fltp:channel_layouts=stereo,apad,atrim=duration={duration},asetpts=PTS-STARTPTS"
-    graph = [f"[0:a:0]{fmt},asplit[scene][key]",
-             f"[1:a:0]{fmt},volume=0.22[music]", f"[2:a:0]{fmt},lowpass=f=1000,volume=0.2[room]"]
-    gate = "+".join(f"between(t,{a:.6f},{b:.6f})" for a, b, _, _ in cues) or "0"
-    graph.extend([f"[key]highpass=f=150,lowpass=f=3800,volume='if({gate},1,0)':eval=frame[voice]",
-                  "[music][voice]sidechaincompress=threshold=0.02:ratio=8:attack=15:release=350[ducked]",
-                  "[scene][ducked][room]amix=inputs=3:normalize=0:duration=first[mixed]"])
+    graph = [f"[0:a:0]{fmt}[native]", f"[1:a:0]{fmt},lowpass=f=1000,volume=0.2[room]"]
+    if score is None:
+        graph.append("[native][room]amix=inputs=2:normalize=0:duration=first[mixed]")
+    else:
+        args += ["-stream_loop", "-1", "-i", score]
+        gate = "+".join(f"between(t,{a:.6f},{b:.6f})" for a, b, _, _ in cues) or "0"
+        graph.extend(["[native]asplit[scene][key]", f"[2:a:0]{fmt},volume=0.22[music]",
+                      f"[key]highpass=f=150,lowpass=f=3800,volume='if({gate},1,0)':eval=frame[voice]",
+                      "[music][voice]sidechaincompress=threshold=0.02:ratio=8:attack=15:release=350[ducked]",
+                      "[scene][ducked][room]amix=inputs=3:normalize=0:duration=first[mixed]"])
     if loop:
         graph.extend(["[mixed]asplit=2[a][b]",
                       f"[a]atrim=start={length},asetpts=PTS-STARTPTS[tail]",
@@ -99,6 +112,10 @@ def mix_audio(raw, score, ambience, duration, loop, cues, tmp, target):
         graph.append("[mixed]anull[out]")
     wav = tmp / "premix.wav"
     ffmpeg([*args, "-filter_complex", ";".join(graph), "-map", "[out]", "-c:a", "pcm_f32le", wav])
+    return wav, normalization_filter(wav, target)
+
+
+def normalization_filter(wav, target):
     norm = f"loudnorm=I={target}:TP=-1.5:LRA=11"
     report = ffmpeg(["-i", wav, "-af", norm + ":print_format=json", "-f", "null", "-"], log=True)
     stats = json.loads(report[report.rindex("{"):report.rindex("}") + 1])
@@ -108,7 +125,9 @@ def mix_audio(raw, score, ambience, duration, loop, cues, tmp, target):
         if not math.isfinite(float(stats[key])):
             raise ValueError("预混音响度无法测量，请检查输入音轨")
         norm += f":{option}={stats[key]}"
-    return wav, norm + ":linear=true,aresample=48000"
+    # Rebuild PTS from samples after loudnorm's internal resampling. Its
+    # dynamic fallback can otherwise leave an audible gap in the AAC track.
+    return norm + ":linear=true,aresample=48000,asetpts=N/SR/TB"
 
 
 def ass_time(seconds):
@@ -154,7 +173,7 @@ def verify_loudness(game, wav, norm, length, target):
         gain += error
         print(f"{game.name}  {loudness:.2f} LUFS  第 {attempt + 1} 次增益修正 {error:+.2f} dB")
         corrected = game.with_suffix(".adjusted.mp4")
-        limiter = "aresample=192000,alimiter=limit=0.841395:level=false:latency=true,aresample=48000"
+        limiter = "aresample=192000,alimiter=limit=0.841395:level=false:latency=true,aresample=48000,asetpts=N/SR/TB"
         ffmpeg(["-i", game, "-i", wav, "-map", "0:v:0", "-map", "1:a:0", "-c:v", "copy",
                 "-af", f"{norm},volume={gain:.3f}dB,{limiter}", "-t", f"{length:.6f}",
                 "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", corrected])
@@ -162,7 +181,20 @@ def verify_loudness(game, wav, norm, length, target):
     raise ValueError(f"{game}: 成片响度超差 {loudness:.2f} LUFS")
 
 
-def render(shot, raw, score, ambience, tmp, game, preview):
+def video_filters(loop, length, grade):
+    fit = ("scale=1920:1080:force_original_aspect_ratio=decrease:force_divisible_by=2,"
+           "pad=1920:1080:(ow-iw)/2:(oh-ih)/2,setsar=1")
+    finish = DARK_GOTHIC_GRADE if grade else "format=yuv420p"
+    if loop:
+        graph = (f"[0:v:0]{fit},fps=30,settb=AVTB,split[a][b];"
+                 f"[a]trim=start={length:.6f},setpts=PTS-STARTPTS,tpad=stop_mode=clone:stop_duration={FADE}[tail];"
+                 f"[b]trim=end={length:.6f},setpts=PTS-STARTPTS[body];"
+                 f"[tail][body]xfade=duration={FADE}:offset=0,{finish}[v]")
+        return ["-filter_complex", graph, "-map", "[v]"]
+    return ["-map", "0:v:0", "-vf", f"{fit},{finish}"]
+
+
+def render(shot, raw, score, ambience, tmp, game, preview, *, grade=True):
     _, duration = inspect_raw(raw, shot)
     loop = shot["type"] == "loop"
     length = duration - FADE if loop else duration
@@ -170,16 +202,7 @@ def render(shot, raw, score, ambience, tmp, game, preview):
     cues = output_cues(original, duration, loop)
     target_lufs = -22 if loop else -15.5
     wav, norm = mix_audio(raw, score, ambience, duration, loop, original, tmp, target_lufs)
-    fit = ("scale=1920:1080:force_original_aspect_ratio=decrease:force_divisible_by=2,"
-           "pad=1920:1080:(ow-iw)/2:(oh-ih)/2,setsar=1")
-    if loop:
-        graph = (f"[0:v:0]{fit},fps=30,settb=AVTB,split[a][b];"
-                 f"[a]trim=start={length:.6f},setpts=PTS-STARTPTS,tpad=stop_mode=clone:stop_duration={FADE}[tail];"
-                 f"[b]trim=end={length:.6f},setpts=PTS-STARTPTS[body];"
-                 f"[tail][body]xfade=duration={FADE}:offset=0,format=yuv420p[v]")
-        video = ["-filter_complex", graph, "-map", "[v]"]
-    else:
-        video = ["-map", "0:v:0", "-vf", fit]
+    video = video_filters(loop, length, grade)
     encode = ["-c:v", "libx264", "-crf", "20", "-preset", "fast", "-pix_fmt", "yuv420p"]
     ffmpeg(["-i", raw, "-i", wav, *video, "-map", "1:a:0", "-af", norm,
             "-t", f"{length:.6f}", *encode, "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", game])
@@ -202,11 +225,11 @@ def render(shot, raw, score, ambience, tmp, game, preview):
     return [{"start": round(a, 3), "end": round(b, 3), "text": f"{name}：{text}"} for a, b, name, text in cues]
 
 
-def mix(doc, work, publish):
-    score = rooted(doc.get("bgm", "public/audio/sanctuary_score.mp3"))
+def mix(doc, work, publish, *, grade=True, bgm=True):
+    score = rooted(doc.get("bgm", "public/audio/sanctuary_score.mp3")) if bgm else None
     ambience = rooted(doc["ambience"]) if doc.get("ambience") else None
     for source in [score, *([ambience] if ambience else []), *(work / "raw" / (s["id"] + ".mp4") for s in doc["shots"])]:
-        if not source.is_file():
+        if source is not None and not source.is_file():
             raise FileNotFoundError(source)
     publish.mkdir(parents=True, exist_ok=True)
     previews = work / "preview"
@@ -217,7 +240,7 @@ def mix(doc, work, publish):
         for shot in doc["shots"]:
             name = shot["id"] + ".mp4"
             timelines[shot["node"]] = {"subtitles": render(shot, work / "raw" / name, score, ambience,
-                                                          tmp, Path(out) / name, tmp / name)}
+                                                          tmp, Path(out) / name, tmp / name, grade=grade)}
         for shot in doc["shots"]:
             name = shot["id"] + ".mp4"
             (Path(out) / name).replace(publish / name)

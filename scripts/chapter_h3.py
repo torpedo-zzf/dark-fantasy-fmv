@@ -16,6 +16,9 @@ from chapter_validate import VOICES, save_json
 def payload(shot, urls, model, voice_refs):
     prompt = [shot["prompt"], "锚点图按顺序使用：" + "、".join(
         f"图{i} {ref['kind']} ({Path(ref['file']).stem})" for i, ref in enumerate(shot["anchors"], 1))]
+    for i, ref in enumerate(shot["anchors"], 1):
+        if ref["kind"] == "prev_last_frame":
+            prompt.append(f"0.00s 开场逐帧对齐图{i}（上一镜尾帧）的构图、光照和人物姿态，从该画面连续续拍。")
     if shot["type"] == "loop":
         prompt.append("固定机位，首尾构图一致，可循环播放。")
     voices = list(dict.fromkeys(line["voice"] for line in shot["dialogue"] if line["voice"] in voice_refs))

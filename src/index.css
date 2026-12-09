@@ -1039,6 +1039,18 @@ body,
   background: #050508;
   overflow: hidden;
   box-shadow: 0 0 80px rgba(0, 0, 0, 0.9);
+  transform-origin: 50% 50%;
+  /* 热点动势推镜的过渡：transform-origin 由行内样式指向热点坐标 */
+  transition:
+    transform 0.35s cubic-bezier(0.32, 0.72, 0, 1),
+    filter 0.35s ease;
+}
+
+/* 热点动势推镜（0.35s）：scale 1 → 1.15 + 轻微柔焦；与 InteractiveVideoStage 的 HOTSPOT_ZOOM_SCALE 一致 */
+.df-ivideo-frame.is-zoom-push {
+  transform: scale(1.15);
+  filter: blur(1.4px) brightness(1.03);
+  will-change: transform, filter;
 }
 
 .df-ivideo-slot {
@@ -2700,4 +2712,79 @@ body,
   .df-system-status {
     white-space: normal;
   }
+}
+
+/* ===== Zero-Black-Frame Tail Bridge (previous last frame → new video first frame) ===== */
+
+.df-bridge-frame {
+  position: fixed;
+  /* 高于所有视频舞台（2~5）与热点层（6），低于遮幅（10）/ 字幕（15）/ HUD（20） */
+  z-index: 8;
+  inset: 0;
+  margin: auto;
+  display: block;
+  pointer-events: none;
+  user-select: none;
+  transform-origin: 50% 50%;
+  transform: scale(var(--df-bridge-from, 1));
+  filter: blur(var(--df-bridge-blur, 0px));
+}
+
+/* 过场：与 `.df-video-element` 一致的全屏 cover 几何 */
+.df-bridge-frame.is-cover {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+/* 互动视频：与 `.df-ivideo-frame` 一致的 16:9 锁定画框几何 */
+.df-bridge-frame.is-frame {
+  width: min(100vw, calc(100dvh * 16 / 9));
+  height: min(100dvh, calc(100vw * 9 / 16));
+  object-fit: cover;
+}
+
+/* 首帧就绪后 0.65s 柔和电影叠化：opacity 1 → 0 + 轻微 scale（普通切镜 1 → 1.03，推镜切出 1.15 → 1.19） */
+.df-bridge-frame.is-dissolving {
+  animation: df-bridge-dissolve 0.65s cubic-bezier(0.4, 0, 0.2, 1) forwards;
+}
+
+@keyframes df-bridge-dissolve {
+  0% {
+    opacity: 1;
+    transform: scale(var(--df-bridge-from, 1));
+    filter: blur(var(--df-bridge-blur, 0px));
+  }
+  100% {
+    opacity: 0;
+    transform: scale(var(--df-bridge-to, 1.03));
+    filter: blur(0px);
+  }
+}
+
+/* ===== Persistent Cross-Cut Foreground Atmosphere (rain · ash · mist) ===== */
+
+.df-atmosphere-overlay {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  /* 高于所有视频舞台 / 遮幅 / 字幕 / 抉择层，低于 HUD（20）与行装抽屉（28） */
+  z-index: 19;
+  pointer-events: none;
+  /* 向下渐隐：把字幕带的对比度让给台词，雨丝与灰烬不遮挡字幕 */
+  -webkit-mask-image: linear-gradient(
+    to bottom,
+    #000 0%,
+    #000 62%,
+    rgba(0, 0, 0, 0.55) 82%,
+    rgba(0, 0, 0, 0.3) 100%
+  );
+  mask-image: linear-gradient(
+    to bottom,
+    #000 0%,
+    #000 62%,
+    rgba(0, 0, 0, 0.55) 82%,
+    rgba(0, 0, 0, 0.3) 100%
+  );
 }

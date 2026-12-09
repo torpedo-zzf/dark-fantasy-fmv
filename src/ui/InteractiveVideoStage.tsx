@@ -2,7 +2,24 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Eye, HelpCircle, Lock, MapPin, Shirt } from 'lucide-react';
 import type { InteractiveVideoNode, VideoHotspot } from '../core/types';
 import { assetPreloader } from '../core/AssetPreloader';
+import { playSfx } from '../scene/ambientAudio';
 import { resolveAssetUrl } from '../scene/gltfLoader';
+
+/** 热点动势推镜时长（ms），与 `index.css` 中 `.df-ivideo-frame` 的过渡时长一致 */
+const HOTSPOT_ZOOM_MS = 350;
+/** 推镜终点缩放：App 的尾帧衔接层从同一缩放与原点接续叠化，避免切镜瞬间回弹 */
+export const HOTSPOT_ZOOM_SCALE = 1.15;
+/** 推镜结束后等待 React 提交节点切换的拍数；若未切走（目标无效）则复位推镜 */
+const ZOOM_SETTLE_MS = 80;
+
+/** 推进热点推镜结束时交给 App 的尾帧衔接信息 */
+export interface HotspotBridge {
+  /** 推镜结束瞬间抓取的当前帧（dataURL）；抓取失败为 `null` */
+  frame: string | null;
+  /** 推镜原点（热点在 16:9 画框内的百分比） */
+  originX: number;
+  originY: number;
+}
 
 interface HotspotLadderState {
   /** `requiredItem` 尚未持有：锁定态，不参与主线高亮，点击仍透传给 StoryEngine 弹出 `lockedHint` */
@@ -54,8 +71,11 @@ interface InteractiveVideoStageProps {
   videoVolume?: number;
   /** 系统菜单 / 3D 检视打开期间暂停互动循环视频 */
   paused?: boolean;
+  /** 新节点首帧解码就绪（`loadeddata` / `playing`）：App 据此揭开尾帧衔接层 */
+  onFirstFrameReady?: () => void;
   onProgress: (progress01: number) => void;
-  onInteractHotspot: (hotspotId: string) => void;
+  /** `bridge` 仅在「推进热点推镜」结束时附带：把最后一帧交给 App 做零黑屏衔接 */
+  onInteractHotspot: (hotspotId: string, bridge?: HotspotBridge) => void;
   onGamepadNav?: (action: 'up' | 'down' | 'confirm' | 'back') => void;
 }
 
@@ -63,6 +83,8 @@ interface InteractiveVideoStageProps {
  * Route B Double-Buffered A/B Zero-Blink Interactive Video Stage.
  * - Uses two ping-pong <video> slots so outfit switches and scene loops transition with 0ms black flash.
  * - Locks spatial hotspots (`?` / `📍` / `👗` / `🔍`) strictly to the rendered 16:9 video box across mobile & PC.
+ * - Clicking an unlocked hotspot that carries `nextNode` performs a 0.35s kinetic zoom-in toward the
+ *   hotspot (with `hotspot_zoom` SFX), grabs the last frame, then hands over to the next node.
  * - Polls standard Gamepad API (`A`/`B`/`D-Pad`) for console-like control.
  */
 export const InteractiveVideoStage: React.FC<InteractiveVideoStageProps> = ({
@@ -74,6 +96,7 @@ export const InteractiveVideoStage: React.FC<InteractiveVideoStageProps> = ({
   audioMuted,
   videoVolume = 1,
   paused = false,
+  onFirstFrameReady,
   onProgress,
   onInteractHotspot,
   onGamepadNav,
@@ -100,6 +123,84 @@ export const InteractiveVideoStage: React.FC<InteractiveVideoStageProps> = ({
 
   const videoARef = useRef<HTMLVideoElement | null>(null);
   const videoBRef = useRef<HTMLVideoElement | null>(null);
+
+  // 热点动势推镜：以热点为 transform-origin 把 16:9 画框推到 HOTSPOT_ZOOM_SCALE
+  const [zoomOrigin, setZoomOrigin] = useState<{ x: number; y: number } | null>(
+    null
+  );
+  const zoomOriginRef = useRef<{ x: number; y: number } | null>(null);
+  const zoomTimerRef = useRef(0);
+  const mountedRef = useRef(true);
+  const firstFrameReportedRef = useRef(false);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      window.clearTimeout(zoomTimerRef.current);
+    };
+  }, []);
+
+  // 每个节点只上报一次首帧就绪（loadeddata 与 playing 谁先到谁触发）
+  const reportFirstFrame = useCallback(() => {
+    if (firstFrameReportedRef.current) return;
+    firstFrameReportedRef.current = true;
+    onFirstFrameReady?.();
+  }, [onFirstFrameReady]);
+
+  /** 抓取当前活跃槽位的画面，作为尾帧衔接帧交给 App */
+  const captureActiveFrame = useCallback((): string | null => {
+    const video = activeSlot === 'A' ? videoARef.current : videoBRef.current;
+    if (!video || video.readyState < 2 || video.videoWidth === 0) return null;
+    try {
+      const canvas = document.createElement('canvas');
+      canvas.width = video.videoWidth;
+      canvas.height = video.videoHeight;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) return null;
+      ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+      return canvas.toDataURL('image/jpeg', 0.92);
+    } catch {
+      return null;
+    }
+  }, [activeSlot]);
+
+  /**
+   * 热点点击入口：
+   * - 带 `nextNode` 且未锁定 → 播放 `hotspot_zoom` 音效 + 0.35s 推镜，结束瞬间抓帧并切入目标节点；
+   * - 其余热点（检视 / 行装 / 锁定提示）→ 立即透传给 StoryEngine。
+   */
+  const triggerHotspot = useCallback(
+    (hs: VideoHotspot, isLocked: boolean) => {
+      if (zoomOriginRef.current) return; // 推镜进行中，忽略重复触发
+      if (!hs.nextNode || hs.inspectItem || isLocked) {
+        onInteractHotspot(hs.id);
+        return;
+      }
+
+      const origin = { x: hs.x, y: hs.y };
+      zoomOriginRef.current = origin;
+      setZoomOrigin(origin);
+      playSfx('hotspot_zoom');
+
+      window.clearTimeout(zoomTimerRef.current);
+      zoomTimerRef.current = window.setTimeout(() => {
+        const frame = captureActiveFrame();
+        onInteractHotspot(hs.id, {
+          frame,
+          originX: origin.x,
+          originY: origin.y,
+        });
+        // 目标节点无效等原因导致未切走时，下一拍复位推镜
+        window.setTimeout(() => {
+          if (!mountedRef.current) return;
+          zoomOriginRef.current = null;
+          setZoomOrigin(null);
+        }, ZOOM_SETTLE_MS);
+      }, HOTSPOT_ZOOM_MS);
+    },
+    [captureActiveFrame, onInteractHotspot]
+  );
 
   // Preload outfit videos in background for instant Wardrobe switching
   useEffect(() => {
@@ -235,7 +336,12 @@ export const InteractiveVideoStage: React.FC<InteractiveVideoStageProps> = ({
           } else if (confirm) {
             lastPress = now;
             const target = visibleHotspots[focusedHotspotIdx];
-            if (target) onInteractHotspot(target.id);
+            if (target) {
+              triggerHotspot(
+                target,
+                Boolean(hotspotLadder.get(target.id)?.isLocked)
+              );
+            }
           }
         }
       }
@@ -249,7 +355,8 @@ export const InteractiveVideoStage: React.FC<InteractiveVideoStageProps> = ({
     onGamepadNav,
     visibleHotspots,
     focusedHotspotIdx,
-    onInteractHotspot,
+    triggerHotspot,
+    hotspotLadder,
   ]);
 
   const renderIcon = (hs: VideoHotspot) => {
@@ -268,7 +375,14 @@ export const InteractiveVideoStage: React.FC<InteractiveVideoStageProps> = ({
   return (
     <div className="df-ivideo-stage">
       {/* Aspect-locked 16:9 cinema viewport so spatial hotspots NEVER drift across phone/PC ratios */}
-      <div className="df-ivideo-frame">
+      <div
+        className={`df-ivideo-frame ${zoomOrigin ? 'is-zoom-push' : ''}`}
+        style={
+          zoomOrigin
+            ? { transformOrigin: `${zoomOrigin.x}% ${zoomOrigin.y}%` }
+            : undefined
+        }
+      >
         <video
           ref={videoARef}
           src={slotSrcs.A || undefined}
@@ -278,6 +392,8 @@ export const InteractiveVideoStage: React.FC<InteractiveVideoStageProps> = ({
           loop={node.loop ?? true}
           playsInline
           onTimeUpdate={() => handleTimeUpdate('A')}
+          onLoadedData={reportFirstFrame}
+          onPlaying={reportFirstFrame}
         />
         <video
           ref={videoBRef}
@@ -329,7 +445,7 @@ export const InteractiveVideoStage: React.FC<InteractiveVideoStageProps> = ({
                       ? `主线：${hs.label}`
                       : hs.label
                   }
-                  onClick={() => onInteractHotspot(hs.id)}
+                  onClick={() => triggerHotspot(hs, isLocked)}
                 >
                   {isActivePrimary && (
                     <span className="df-spatial-halo" aria-hidden="true" />

@@ -1,17 +1,40 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import type { CSSProperties, ReactNode } from 'react';
 import { useStoryStore } from './core/StoryEngine';
 import { sanctuaryAudio } from './scene/ambientAudio';
+import { AtmosphereOverlay } from './scene/AtmosphereOverlay';
 import { DarkFantasyStage } from './scene/DarkFantasyStage';
 import { DissolveOverlay } from './scene/DissolveOverlay';
 import { ItemInspector3D } from './scene/ItemInspector3D';
 import { DarkFantasyHUD } from './ui/DarkFantasyHUD';
 import { EndingScreen } from './ui/EndingScreen';
-import { InteractiveVideoStage } from './ui/InteractiveVideoStage';
+import {
+  HOTSPOT_ZOOM_SCALE,
+  InteractiveVideoStage,
+  type HotspotBridge,
+} from './ui/InteractiveVideoStage';
 import { MissionCompleteBanner } from './ui/MissionCompleteBanner';
 import { SystemMenuModal, type SystemMenuTab } from './ui/SystemMenuModal';
 import { TitleScreen } from './ui/TitleScreen';
 import { VideoStage } from './ui/VideoStage';
 import { WardrobeDrawer } from './ui/WardrobeDrawer';
+
+/** 尾帧衔接层：上一段视频的最后一帧覆盖在新视频之上，直到新视频首帧解码就绪 */
+interface BridgeFrame {
+  src: string;
+  /** 新视频的几何：过场为全屏 `cover`，互动视频为 16:9 锁定画框 */
+  fit: 'cover' | 'frame';
+  /** 叠化起点（与热点推镜的 transform-origin 对齐） */
+  originX: number;
+  originY: number;
+  /** 起始缩放：热点推镜切出时为 `HOTSPOT_ZOOM_SCALE`，普通切镜为 1 */
+  fromScale: number;
+}
+
+/** 新视频首帧迟迟未就绪时的兜底揭开时间 */
+const BRIDGE_SAFETY_MS = 650;
+/** 叠化动画（0.65s）事件丢失时的兜底清理时间 */
+const BRIDGE_CLEANUP_MS = 900;
 
 export default function App() {
   const {
@@ -74,6 +97,15 @@ export default function App() {
     }
   });
 
+  // 尾帧衔接（零黑屏）：bridgeFrame 覆盖新视频 → 首帧就绪后 0.65s 叠化揭开
+  const [bridgeFrame, setBridgeFrame] = useState<BridgeFrame | null>(null);
+  const [bridgeDissolving, setBridgeDissolving] = useState(false);
+  const bridgeTimerRef = useRef(0);
+  const bridgePendingRef = useRef(false);
+  // 黑幕只在「无尾帧衔接」的入口重播；有衔接时保持旧 key，避免叠化之上再闪暗场
+  const [curtainKey, setCurtainKey] = useState('curtain-init');
+  const lastEntryRef = useRef<string | null>(null);
+
   const openMenu = useCallback((tab: SystemMenuTab = 'saves') => {
     setMenuTab(tab);
     setMenuOpen(true);
@@ -131,24 +163,112 @@ export default function App() {
     openMenu,
   ]);
 
+  const currentNode = getCurrentNode();
+
+  // 情绪轨：节点切换时 1.6s 交叉淡入淡出；与当前活跃轨道相同则绝不重置进度、不断音
+  // （声明在 start() 之前：首次进入时直接装载本节点的情绪轨，不会先起 explore 再切）
+  useEffect(() => {
+    sanctuaryAudio.setTrack(currentNode?.bgmTrack ?? 'explore');
+  }, [currentNodeId, currentNode?.bgmTrack]);
+
   // BGM 音量倍率：实时作用于环境配乐的淡入淡出与过场闪避
   useEffect(() => {
     sanctuaryAudio.setBgmVolume(bgmVolume);
   }, [bgmVolume]);
 
-  // Sync Suno orchestral BGM across gameplay & cutscenes (smoothly fades to 0 during cutscenes that carry baked-in BGM)
+  // 影片音量倍率：同时作用于 SFX 声桥
+  useEffect(() => {
+    sanctuaryAudio.setVideoVolume(videoVolume);
+  }, [videoVolume]);
+
+  // 跨节点永不断音的多轨 BGM：过场（phase === 'video'）只闪避到 42% 氛围铺底，绝不静音
   useEffect(() => {
     if (phase === 'title') {
       sanctuaryAudio.setMuted(true);
       return;
     }
-    // 先设置闪避状态再启动：过场影片自带 BGM，环境配乐从 0 开始就不会先淡入再闪避
     sanctuaryAudio.setDucked(phase === 'video');
     sanctuaryAudio.start();
     sanctuaryAudio.setMuted(audioMuted);
   }, [phase, audioMuted]);
 
-  const currentNode = getCurrentNode();
+  // 打开 3D 圣物检视器
+  useEffect(() => {
+    if (inspectingItemId) sanctuaryAudio.playSfx('relic_open');
+  }, [inspectingItemId]);
+
+  // 切入新过场 / 跨节点：轻柔播放一次 transition 声桥，把两段画面焊在一起
+  // （声明在静音同步之后：首次从标题进入时引擎已解除静音，声桥不会被吞掉）
+  useEffect(() => {
+    if (phase === 'title') return;
+    sanctuaryAudio.playSfx('transition');
+  }, [currentNodeId, nodeEntryVersion]);
+
+  const clearBridgeTimer = useCallback(() => {
+    if (!bridgeTimerRef.current) return;
+    window.clearTimeout(bridgeTimerRef.current);
+    bridgeTimerRef.current = 0;
+  }, []);
+
+  const dismissBridge = useCallback(() => {
+    clearBridgeTimer();
+    bridgePendingRef.current = false;
+    setBridgeFrame(null);
+    setBridgeDissolving(false);
+  }, [clearBridgeTimer]);
+
+  /** 新视频首帧就绪（或兜底定时器到点）：把尾帧以 0.65s 电影叠化揭开 */
+  const revealBridge = useCallback(() => {
+    if (!bridgePendingRef.current) return;
+    bridgePendingRef.current = false;
+    clearBridgeTimer();
+    setBridgeDissolving(true);
+    bridgeTimerRef.current = window.setTimeout(dismissBridge, BRIDGE_CLEANUP_MS);
+  }, [clearBridgeTimer, dismissBridge]);
+
+  /** 进入新视频节点：用上一段最后一帧覆盖新视频，并启动 650ms 兜底揭开定时器 */
+  const coverWithBridge = useCallback(
+    (frame: BridgeFrame) => {
+      clearBridgeTimer();
+      bridgePendingRef.current = true;
+      setBridgeFrame(frame);
+      setBridgeDissolving(false);
+      bridgeTimerRef.current = window.setTimeout(revealBridge, BRIDGE_SAFETY_MS);
+    },
+    [clearBridgeTimer, revealBridge]
+  );
+
+  useEffect(() => clearBridgeTimer, [clearBridgeTimer]);
+
+  // 节点 / 阶段入口（在浏览器绘制前执行）：决定走「尾帧衔接」还是「黑幕揭幕」
+  useLayoutEffect(() => {
+    const entryKey = `${currentNodeId}-${nodeEntryVersion}-${phase}`;
+    if (lastEntryRef.current === entryKey) return;
+    lastEntryRef.current = entryKey;
+
+    const isVideoPhase = phase === 'video' || phase === 'interactive_video';
+    // 过场 / 互动视频自然播完或抉择切出：StoryEngine 已带回上一段最后一帧
+    if (isVideoPhase && lastVideoFrameDataUrl) {
+      coverWithBridge({
+        src: lastVideoFrameDataUrl,
+        fit: phase === 'video' ? 'cover' : 'frame',
+        originX: 50,
+        originY: 50,
+        fromScale: 1,
+      });
+    }
+    // 互动视频经热点推镜切出：桥帧已在同一批次写入（bridgePendingRef），同样不再重播黑幕
+    if (!isVideoPhase || (!lastVideoFrameDataUrl && !bridgePendingRef.current)) {
+      setCurtainKey(`curtain-${entryKey}`);
+    }
+  }, [
+    currentNodeId,
+    nodeEntryVersion,
+    phase,
+    lastVideoFrameDataUrl,
+    coverWithBridge,
+  ]);
+
   const initialNode = graph.nodes[graph.initialNode];
   const items = useMemo(() => graph.items ?? {}, [graph]);
   const inspectedItem = inspectingItemId
@@ -188,8 +308,51 @@ export default function App() {
     [menuOpen, outfits, activeOutfitId, selectOutfit, toggleWardrobe]
   );
 
+  /**
+   * 互动视频热点：
+   * - 推进热点（带 `nextNode`）由 InteractiveVideoStage 先做 0.35s 推镜，结束瞬间把最后一帧交到这里，
+   *   同一批次内切入目标节点并用该帧覆盖新视频（缩放 / 原点与推镜终点对齐，零黑屏、零回弹）；
+   * - 推镜 / 圣物检视的音效由舞台与 `inspectingItemId` 副作用负责，这里只保留行装提示音。
+   */
+  const handleInteractVideoHotspot = useCallback(
+    (hotspotId: string, bridge?: HotspotBridge) => {
+      if (menuOpen || inspectingItemId) return;
+      const hotspot =
+        currentNode?.type === 'interactive_video'
+          ? currentNode.hotspots.find(({ id }) => id === hotspotId)
+          : undefined;
+      if (hotspot?.openWardrobe) sanctuaryAudio.playRelicChime();
+
+      const nextType = hotspot?.nextNode
+        ? graph.nodes[hotspot.nextNode]?.type
+        : undefined;
+      if (
+        bridge?.frame &&
+        (nextType === 'video' || nextType === 'interactive_video')
+      ) {
+        coverWithBridge({
+          src: bridge.frame,
+          fit: nextType === 'video' ? 'cover' : 'frame',
+          originX: bridge.originX,
+          originY: bridge.originY,
+          fromScale: HOTSPOT_ZOOM_SCALE,
+        });
+      }
+      interactVideoHotspot(hotspotId);
+    },
+    [
+      menuOpen,
+      inspectingItemId,
+      currentNode,
+      graph,
+      coverWithBridge,
+      interactVideoHotspot,
+    ]
+  );
+
+  let content: ReactNode;
   if (phase === 'title') {
-    return (
+    content = (
       <TitleScreen
         title={initialNode?.title ?? '沉没圣堂的守夜人'}
         hasSave={hasSave}
@@ -200,10 +363,8 @@ export default function App() {
         }}
       />
     );
-  }
-
-  if (phase === 'ending' || !currentNode) {
-    return (
+  } else if (phase === 'ending' || !currentNode) {
+    content = (
       <EndingScreen
         endingNodeId={currentNodeId}
         endingTitle={currentNode?.title}
@@ -215,176 +376,205 @@ export default function App() {
         onRestart={startNewGame}
       />
     );
-  }
+  } else {
+    const show3DStage =
+      currentNode.type === 'explore_3d' &&
+      (phase === 'explore_3d' || phase === 'transition');
+    // 节点进入版本号参与 key：读档 / 回溯到同一节点时也能完整重播
+    const stageKey = `${currentNodeId}-${nodeEntryVersion}`;
+    const interactivePaused = menuOpen || Boolean(inspectingItemId);
 
-  const show3DStage =
-    currentNode.type === 'explore_3d' &&
-    (phase === 'explore_3d' || phase === 'transition');
-  // 节点进入版本号参与 key：读档 / 回溯到同一节点时也能完整重播
-  const stageKey = `${currentNodeId}-${nodeEntryVersion}`;
-  const interactivePaused = menuOpen || Boolean(inspectingItemId);
+    content = (
+      <main className="df-root">
+        {/* Route B: Double-Buffered Interactive Video Stage with 16:9-locked Spatial Hotspots */}
+        {currentNode.type === 'interactive_video' &&
+          phase === 'interactive_video' && (
+            <InteractiveVideoStage
+              key={stageKey}
+              nodeId={currentNodeId}
+              node={currentNode}
+              activeOutfitId={activeOutfitId}
+              inventory={inventory}
+              wardrobeOpen={wardrobeOpen}
+              audioMuted={audioMuted}
+              videoVolume={videoVolume}
+              paused={interactivePaused}
+              onFirstFrameReady={revealBridge}
+              onProgress={onVideoProgress}
+              onInteractHotspot={handleInteractVideoHotspot}
+              onGamepadNav={handleWardrobeGamepad}
+            />
+          )}
 
-  return (
-    <main className="df-root">
-      {/* Route B: Double-Buffered Interactive Video Stage with 16:9-locked Spatial Hotspots */}
-      {currentNode.type === 'interactive_video' &&
-        phase === 'interactive_video' && (
-          <InteractiveVideoStage
+        {/* Optional 3D Close-Up Inspection Stage */}
+        {show3DStage && (
+          <DarkFantasyStage
             key={stageKey}
             nodeId={currentNodeId}
             node={currentNode}
-            activeOutfitId={activeOutfitId}
+            sanity={sanity}
             inventory={inventory}
-            wardrobeOpen={wardrobeOpen}
-            audioMuted={audioMuted}
-            videoVolume={videoVolume}
-            paused={interactivePaused}
-            onProgress={onVideoProgress}
-            onInteractHotspot={(id) => {
-              if (menuOpen || inspectingItemId) return;
-              sanctuaryAudio.playRelicChime();
-              interactVideoHotspot(id);
-            }}
-            onGamepadNav={handleWardrobeGamepad}
+            onInteractHotspot={interactHotspot}
           />
         )}
 
-      {/* Optional 3D Close-Up Inspection Stage */}
-      {show3DStage && (
-        <DarkFantasyStage
-          key={stageKey}
-          nodeId={currentNodeId}
-          node={currentNode}
-          sanity={sanity}
-          inventory={inventory}
-          onInteractHotspot={interactHotspot}
+        {/* Pre-rendered FMV Cutscene Stage */}
+        {currentNode.type === 'video' && phase === 'video' && (
+          <VideoStage
+            key={stageKey}
+            nodeId={currentNodeId}
+            node={currentNode}
+            sanity={sanity}
+            inventory={inventory}
+            audioMuted={audioMuted}
+            videoVolume={videoVolume}
+            paused={menuOpen}
+            onToggleAudio={toggleAudio}
+            onOpenMenu={() => openMenu()}
+            getItemInfo={getItemInfo}
+            onFirstFrameReady={revealBridge}
+            onProgress={onVideoProgress}
+            onEnded={onVideoEnded}
+            onSelectChoice={selectVideoChoice}
+          />
+        )}
+
+        {/* Zero-black-frame bridge: last frame of the previous video covers the new one until its
+            first frame is decoded, then dissolves out over 0.65s (opacity 1 -> 0 + slight scale) */}
+        {bridgeFrame && (
+          <img
+            className={`df-bridge-frame is-${bridgeFrame.fit} ${
+              bridgeDissolving ? 'is-dissolving' : ''
+            }`}
+            src={bridgeFrame.src}
+            alt=""
+            aria-hidden="true"
+            draggable={false}
+            style={
+              {
+                transformOrigin: `${bridgeFrame.originX}% ${bridgeFrame.originY}%`,
+                '--df-bridge-from': bridgeFrame.fromScale,
+                '--df-bridge-to': bridgeFrame.fromScale > 1 ? 1.19 : 1.03,
+                '--df-bridge-blur': bridgeFrame.fromScale > 1 ? '1.4px' : '0px',
+              } as CSSProperties
+            }
+            onAnimationEnd={dismissBridge}
+          />
+        )}
+
+        {/* Subtle cinema crossfade curtain — only replayed on entries without a tail-frame bridge */}
+        <div
+          key={curtainKey}
+          className="df-stage-curtain"
+          aria-hidden="true"
         />
-      )}
 
-      {/* Pre-rendered FMV Cutscene Stage */}
-      {currentNode.type === 'video' && phase === 'video' && (
-        <VideoStage
-          key={stageKey}
-          nodeId={currentNodeId}
-          node={currentNode}
-          sanity={sanity}
-          inventory={inventory}
-          audioMuted={audioMuted}
-          videoVolume={videoVolume}
-          paused={menuOpen}
-          onToggleAudio={toggleAudio}
-          onOpenMenu={() => openMenu()}
-          getItemInfo={getItemInfo}
-          onProgress={onVideoProgress}
-          onEnded={onVideoEnded}
-          onSelectChoice={selectVideoChoice}
-        />
-      )}
+        {/* Seamless GLSL Video Last-Frame -> 3D Dissolve Shader Overlay */}
+        {phase === 'transition' && (
+          <DissolveOverlay
+            frameDataUrl={lastVideoFrameDataUrl}
+            onComplete={completeTransition}
+          />
+        )}
 
-      {/* Subtle cinema crossfade curtain on node/phase changes */}
-      <div
-        key={`curtain-${stageKey}-${phase}`}
-        className="df-stage-curtain"
-        aria-hidden="true"
-      />
+        {/* GTA-style Translucent Wardrobe Drawer */}
+        {wardrobeOpen && outfits.length > 0 && (
+          <WardrobeDrawer
+            outfits={outfits}
+            activeOutfitId={activeOutfitId}
+            onSelectOutfit={(id) => {
+              sanctuaryAudio.playRelicChime();
+              selectOutfit(id);
+            }}
+            onClose={() => toggleWardrobe(false)}
+          />
+        )}
 
-      {/* Seamless GLSL Video Last-Frame -> 3D Dissolve Shader Overlay */}
-      {phase === 'transition' && (
-        <DissolveOverlay
-          frameDataUrl={lastVideoFrameDataUrl}
-          onComplete={completeTransition}
-        />
-      )}
+        {/* Cinematic Gold "任务完成" Banner */}
+        {missionBanner && (
+          <MissionCompleteBanner
+            title={missionBanner}
+            onDismiss={dismissMissionBanner}
+          />
+        )}
 
-      {/* GTA-style Translucent Wardrobe Drawer */}
-      {wardrobeOpen && outfits.length > 0 && (
-        <WardrobeDrawer
-          outfits={outfits}
-          activeOutfitId={activeOutfitId}
-          onSelectOutfit={(id) => {
-            sanctuaryAudio.playRelicChime();
-            selectOutfit(id);
-          }}
-          onClose={() => toggleWardrobe(false)}
-        />
-      )}
+        {/* 3A Game HUD — auto-hidden during pure cinema cutscenes (`phase === 'video'`) */}
+        {phase !== 'video' && (
+          <DarkFantasyHUD
+            title={currentNode.title}
+            phase={phase}
+            sanity={sanity}
+            maxSanity={maxSanity}
+            wantedLevel={wantedLevel}
+            currency={currency}
+            activeMission={activeMission}
+            hasWardrobe={outfits.length > 0}
+            wardrobeOpen={wardrobeOpen}
+            inventory={inventory}
+            getItemInfo={getItemInfo}
+            notification={notification}
+            onInspectItem={openInspect}
+            onToggleWardrobe={() => toggleWardrobe()}
+            onSave={saveGame}
+            onRestart={startNewGame}
+            onClearNotification={clearNotification}
+            audioMuted={audioMuted}
+            onToggleAudio={toggleAudio}
+            onOpenMenu={() => openMenu()}
+          />
+        )}
 
-      {/* Cinematic Gold "任务完成" Banner */}
-      {missionBanner && (
-        <MissionCompleteBanner
-          title={missionBanner}
-          onDismiss={dismissMissionBanner}
-        />
-      )}
+        {/* 360° 3D Reliquary Item Inspector */}
+        {inspectedItem && (
+          <ItemInspector3D
+            item={inspectedItem}
+            onClose={closeInspect}
+            onOpenReliquary={() => openMenu('reliquary')}
+          />
+        )}
 
-      {/* 3A Game HUD — auto-hidden during pure cinema cutscenes (`phase === 'video'`) */}
-      {phase !== 'video' && (
-        <DarkFantasyHUD
-          title={currentNode.title}
-          phase={phase}
+        {/* Sanctuary Archives / System Menu (saves · chapter rewind · 3D reliquary · audio) */}
+        <SystemMenuModal
+          open={menuOpen}
+          tab={menuTab}
+          onTabChange={setMenuTab}
+          onClose={closeMenu}
+          currentNodeId={currentNodeId}
+          currentNodeTitle={currentNode.title}
           sanity={sanity}
           maxSanity={maxSanity}
-          wantedLevel={wantedLevel}
-          currency={currency}
-          activeMission={activeMission}
-          hasWardrobe={outfits.length > 0}
-          wardrobeOpen={wardrobeOpen}
           inventory={inventory}
-          getItemInfo={getItemInfo}
-          notification={notification}
-          onInspectItem={openInspect}
-          onToggleWardrobe={() => toggleWardrobe()}
-          onSave={saveGame}
-          onRestart={startNewGame}
-          onClearNotification={clearNotification}
+          items={items}
+          listSaveSlots={listSaveSlots}
+          onSaveToSlot={saveToSlot}
+          onLoadFromSlot={loadFromSlot}
+          onDeleteSlot={deleteSlot}
+          getAllChapterNodes={getAllChapterNodes}
+          onJumpToNode={(nodeId) => {
+            sanctuaryAudio.playRelicChime();
+            jumpToNode(nodeId);
+            closeMenu();
+          }}
+          onInspectItem={(itemId) => {
+            closeMenu();
+            openInspect(itemId);
+          }}
+          bgmVolume={bgmVolume}
+          videoVolume={videoVolume}
+          onChangeBgmVolume={setBgmVolume}
+          onChangeVideoVolume={setVideoVolume}
           audioMuted={audioMuted}
           onToggleAudio={toggleAudio}
-          onOpenMenu={() => openMenu()}
         />
-      )}
+      </main>
+    );
+  }
 
-      {/* 360° 3D Reliquary Item Inspector */}
-      {inspectedItem && (
-        <ItemInspector3D
-          item={inspectedItem}
-          onClose={closeInspect}
-          onOpenReliquary={() => openMenu('reliquary')}
-        />
-      )}
-
-      {/* Sanctuary Archives / System Menu (saves · chapter rewind · 3D reliquary · audio) */}
-      <SystemMenuModal
-        open={menuOpen}
-        tab={menuTab}
-        onTabChange={setMenuTab}
-        onClose={closeMenu}
-        currentNodeId={currentNodeId}
-        currentNodeTitle={currentNode.title}
-        sanity={sanity}
-        maxSanity={maxSanity}
-        inventory={inventory}
-        items={items}
-        listSaveSlots={listSaveSlots}
-        onSaveToSlot={saveToSlot}
-        onLoadFromSlot={loadFromSlot}
-        onDeleteSlot={deleteSlot}
-        getAllChapterNodes={getAllChapterNodes}
-        onJumpToNode={(nodeId) => {
-          sanctuaryAudio.playRelicChime();
-          jumpToNode(nodeId);
-          closeMenu();
-        }}
-        onInspectItem={(itemId) => {
-          closeMenu();
-          openInspect(itemId);
-        }}
-        bgmVolume={bgmVolume}
-        videoVolume={videoVolume}
-        onChangeBgmVolume={setBgmVolume}
-        onChangeVideoVolume={setVideoVolume}
-        audioMuted={audioMuted}
-        onToggleAudio={toggleAudio}
-      />
-    </main>
+  return (
+    <>
+      {content}
+      {/* 常驻连续前景氛围层：跨切点不卸载重建，始终位于所有视频舞台之上、HUD 之下 */}
+      <AtmosphereOverlay track={currentNode?.bgmTrack ?? 'explore'} />
+    </>
   );
 }
