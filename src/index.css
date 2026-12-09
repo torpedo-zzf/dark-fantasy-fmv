@@ -682,6 +682,13 @@ body,
   box-shadow: 0 12px 32px rgba(0, 0, 0, 0.65);
 }
 
+/* 中等宽度下居中 toast 会压到左上目标卡的右缘：下移到目标卡下方，保证目标始终可读 */
+@media (max-width: 1040px) {
+  .df-toast {
+    top: calc(12.4rem + env(safe-area-inset-top, 0px));
+  }
+}
+
 .df-inventory-bar {
   display: flex;
   align-items: center;
@@ -973,7 +980,8 @@ body,
   }
 
   .df-toast {
-    top: calc(7.6rem + env(safe-area-inset-top, 0px));
+    /* 窄屏顶部 HUD 纵向堆叠：toast 落在目标卡与理智条下方的黑边里，不遮挡目标描述 */
+    top: calc(15.8rem + env(safe-area-inset-top, 0px));
     max-width: 88vw;
     text-align: center;
     font-size: 0.8rem;
@@ -1125,6 +1133,142 @@ body,
   opacity: 0.75;
 }
 
+/* ===== 主线阶梯引导：锁定态 / 唯一主线呼吸高亮 ===== */
+
+/* 锁定态：半透明暗灰 + 微弱锁图标 + 「待查明线索」小提示；不参与主线高亮，静止不浮动以免误导 */
+.df-spatial-marker.is-locked {
+  z-index: 1;
+  border-color: rgba(150, 156, 170, 0.38);
+  background: rgba(13, 14, 18, 0.74);
+  color: rgba(206, 209, 217, 0.74);
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.55);
+  animation: none;
+}
+
+.df-spatial-marker.is-locked .df-spatial-badge {
+  background: rgba(112, 117, 128, 0.5);
+  color: rgba(232, 234, 239, 0.86);
+  box-shadow: none;
+}
+
+.df-spatial-marker.is-locked:hover,
+.df-spatial-marker.is-locked.is-focused {
+  transform: translate(-50%, -54%) scale(1.03);
+  border-color: rgba(196, 200, 210, 0.62);
+  box-shadow: 0 0 14px rgba(150, 156, 170, 0.32);
+}
+
+.df-spatial-hint {
+  position: absolute;
+  left: 50%;
+  bottom: -1.02rem;
+  transform: translateX(-50%);
+  font-size: 0.6rem;
+  letter-spacing: 0.1em;
+  color: rgba(206, 209, 217, 0.86);
+  white-space: nowrap;
+  text-shadow: 0 1px 6px rgba(0, 0, 0, 0.95), 0 0 2px rgba(0, 0, 0, 0.9);
+  pointer-events: none;
+}
+
+/* 唯一主线：古铜金呼吸脉冲光环 + 「主线」微标签，进入场景第一眼即可定位下一步 */
+.df-spatial-marker.is-primary-active {
+  z-index: 3;
+  border-color: var(--df-brass-bright);
+  background: linear-gradient(180deg, rgba(46, 33, 13, 0.95), rgba(19, 14, 8, 0.95));
+  color: #fff6dc;
+  box-shadow:
+    0 0 0 1px rgba(230, 197, 122, 0.4),
+    0 0 12px rgba(230, 197, 122, 0.3),
+    0 10px 28px rgba(0, 0, 0, 0.7);
+  animation:
+    df-float-marker 2.6s ease-in-out infinite,
+    df-primary-breathe 2.2s ease-in-out infinite;
+}
+
+.df-spatial-marker.is-primary-active .df-spatial-badge {
+  background: linear-gradient(180deg, #fff1c4 0%, #e6c57a 55%, #b89454 100%);
+  color: #1a1206;
+  box-shadow: 0 0 16px rgba(230, 197, 122, 0.9);
+}
+
+.df-spatial-marker.is-primary-active:hover,
+.df-spatial-marker.is-primary-active.is-focused {
+  transform: translate(-50%, -56%) scale(1.07);
+  border-color: #fff1c4;
+}
+
+.df-spatial-halo {
+  position: absolute;
+  inset: -7px;
+  border-radius: 999px;
+  border: 2px solid rgba(230, 197, 122, 0.88);
+  pointer-events: none;
+  animation: df-primary-halo 2.2s ease-out infinite;
+}
+
+.df-spatial-tag {
+  position: absolute;
+  left: 50%;
+  top: -0.98rem;
+  transform: translateX(-50%);
+  padding: 0.06rem 0.44rem 0.06rem 0.62rem;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 240, 196, 0.92);
+  background: linear-gradient(180deg, #f6dc98 0%, #c79a45 100%);
+  color: #1a1206;
+  font-size: 0.62rem;
+  font-weight: 700;
+  line-height: 1.5;
+  letter-spacing: 0.18em;
+  white-space: nowrap;
+  pointer-events: none;
+  box-shadow: 0 0 14px rgba(230, 197, 122, 0.75);
+}
+
+@keyframes df-primary-breathe {
+  0%,
+  100% {
+    box-shadow:
+      0 0 0 1px rgba(230, 197, 122, 0.35),
+      0 0 10px rgba(230, 197, 122, 0.22),
+      0 10px 28px rgba(0, 0, 0, 0.7);
+  }
+  50% {
+    box-shadow:
+      0 0 0 1px rgba(230, 197, 122, 0.95),
+      0 0 36px rgba(230, 197, 122, 0.8),
+      0 10px 28px rgba(0, 0, 0, 0.7);
+  }
+}
+
+@keyframes df-primary-halo {
+  0% {
+    transform: scale(0.97, 0.97);
+    opacity: 0.95;
+  }
+  75%,
+  100% {
+    transform: scale(1.14, 1.7);
+    opacity: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .df-spatial-marker.is-primary-active {
+    animation: none;
+    box-shadow:
+      0 0 0 2px rgba(230, 197, 122, 0.9),
+      0 0 26px rgba(230, 197, 122, 0.6),
+      0 10px 28px rgba(0, 0, 0, 0.7);
+  }
+
+  .df-spatial-halo {
+    animation: none;
+    opacity: 0.55;
+  }
+}
+
 @keyframes df-float-marker {
   0%,
   100% {
@@ -1145,11 +1289,14 @@ body,
 }
 
 .df-mission-card {
-  padding: 0.6rem 0.9rem;
-  background: rgba(8, 10, 14, 0.82);
+  padding: 0.66rem 0.95rem 0.7rem;
+  background: linear-gradient(90deg, rgba(8, 10, 14, 0.94), rgba(8, 10, 14, 0.84));
   border-left: 3px solid #f2c14e;
+  border-top: 1px solid rgba(242, 193, 78, 0.28);
+  border-right: 1px solid rgba(242, 193, 78, 0.16);
+  border-bottom: 1px solid rgba(242, 193, 78, 0.28);
   backdrop-filter: blur(8px);
-  box-shadow: 0 10px 26px rgba(0, 0, 0, 0.55);
+  box-shadow: 0 10px 26px rgba(0, 0, 0, 0.62);
 }
 
 .df-mission-card-tag {
@@ -1157,20 +1304,44 @@ body,
   font-weight: 700;
   letter-spacing: 0.14em;
   color: #f2c14e;
-  margin-bottom: 0.18rem;
+  margin-bottom: 0.2rem;
 }
 
 .df-mission-card-title {
-  font-size: 0.9rem;
+  font-size: 0.92rem;
   font-weight: 600;
   color: #ffffff;
-  margin-bottom: 0.16rem;
+  margin-bottom: 0.24rem;
+  text-shadow: 0 1px 6px rgba(0, 0, 0, 0.9);
 }
 
 .df-mission-card-obj {
-  font-size: 0.75rem;
-  color: #c8ccd6;
-  line-height: 1.4;
+  display: flex;
+  align-items: flex-start;
+  gap: 0.5rem;
+  font-size: 0.84rem;
+  font-weight: 500;
+  color: #f3ead2;
+  line-height: 1.45;
+  text-shadow: 0 1px 6px rgba(0, 0, 0, 0.95);
+}
+
+.df-mission-card-bullet {
+  flex-shrink: 0;
+  width: 7px;
+  height: 7px;
+  margin-top: 0.42rem;
+  border: 1px solid #f2c14e;
+  background: rgba(242, 193, 78, 0.3);
+  transform: rotate(45deg);
+}
+
+/* 交互场景：目标卡常驻醒目，与画面中唯一的主线呼吸高亮呼应 */
+.df-mission-card.is-interactive {
+  border-left-color: var(--df-brass-bright);
+  box-shadow:
+    0 0 0 1px rgba(230, 197, 122, 0.22),
+    0 10px 26px rgba(0, 0, 0, 0.62);
 }
 
 .df-hud-top-right-stack {
@@ -1490,10 +1661,16 @@ body,
     max-width: 100%;
   }
   .df-mission-card {
-    padding: 0.42rem 0.68rem;
+    padding: 0.42rem 0.68rem 0.48rem;
   }
+  .df-mission-card-title {
+    font-size: 0.82rem;
+    margin-bottom: 0.16rem;
+  }
+  /* 移动端同样保留目标描述：与主线呼吸高亮配套形成「看目标 → 点高亮」 */
   .df-mission-card-obj {
-    display: none;
+    font-size: 0.74rem;
+    line-height: 1.38;
   }
   .df-hud-top-right-stack {
     width: 100%;
@@ -1525,6 +1702,17 @@ body,
   .df-spatial-badge {
     width: 22px;
     height: 22px;
+  }
+  .df-spatial-tag {
+    top: -0.86rem;
+    font-size: 0.56rem;
+  }
+  .df-spatial-hint {
+    bottom: -0.92rem;
+    font-size: 0.55rem;
+  }
+  .df-spatial-halo {
+    inset: -5px;
   }
   .df-wardrobe-drawer {
     top: auto;

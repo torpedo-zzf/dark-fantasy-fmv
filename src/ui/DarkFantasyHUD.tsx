@@ -91,13 +91,18 @@ export const DarkFantasyHUD: React.FC<DarkFantasyHUDProps> = ({
             <h1 className="df-chapter-title">{title}</h1>
           </div>
 
-          {/* GTA-style Mission Objective Card */}
+          {/* GTA-style Mission Objective Card —— 交互场景中与主线呼吸高亮配套：看目标 → 点高亮 */}
           {activeMission && !wardrobeOpen && (
-            <div className="df-mission-card">
-              <div className="df-mission-card-tag">★ NEW MISSION</div>
+            <div
+              className={`df-mission-card ${
+                phase === 'interactive_video' ? 'is-interactive' : ''
+              }`}
+            >
+              <div className="df-mission-card-tag">★ 当前目标</div>
               <div className="df-mission-card-title">{activeMission.title}</div>
               <div className="df-mission-card-obj">
-                □ {activeMission.objective}
+                <span className="df-mission-card-bullet" aria-hidden="true" />
+                <span>{activeMission.objective}</span>
               </div>
             </div>
           )}
@@ -280,7 +285,7 @@ export const DarkFantasyHUD: React.FC<DarkFantasyHUDProps> = ({
         )}
         {phase === 'interactive_video' && !wardrobeOpen && (
           <div className="df-controls-hint">
-            点击画面悬浮图标调查 · 点击右上角衣柜切换行装 · 支持手柄 A/B 操作
+            跟随左上目标与金色呼吸光圈的「主线」图标推进 · 其余图标可自由调查 · 支持手柄 A/B 操作
           </div>
         )}
       </div>

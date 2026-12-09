@@ -55,8 +55,8 @@
     "node_02_sanctuary_hub": {
       "type": "interactive_video",
       "title": "沉没圣堂 · 守夜人广场",
-      "missionTitle": "Sanctuary Investigation",
-      "missionObjective": "调查圣堂祭坛并收集线索，或切换行装",
+      "missionTitle": "第一章 · 踏入圣堂",
+      "missionObjective": "前往破败祭坛，查探断剑与香灰中的线索",
       "videoSrc": "/videos/muse_intro_sanctuary.mp4",
       "loop": true,
       "wantedLevel": 1,
@@ -88,15 +88,13 @@
       ],
       "hotspots": [
         {
-          "id": "hs_clue_medallion",
-          "icon": "question",
-          "x": 82,
-          "y": 61,
-          "label": "调查香灰中的徽章",
-          "grantItem": "ash_medallion",
-          "sanityDelta": -10,
-          "currencyDelta": 1200,
-          "wantedDelta": 1
+          "id": "hs_enter_altar_3d",
+          "icon": "pin",
+          "x": 78,
+          "y": 42,
+          "label": "前往破败祭坛，查探断剑与香灰",
+          "nextNode": "node_02_altar_explore",
+          "isPrimary": true
         },
         {
           "id": "hs_wardrobe_mirror",
@@ -105,26 +103,6 @@
           "y": 48,
           "label": "更换守夜人行装",
           "openWardrobe": true
-        },
-        {
-          "id": "hs_enter_altar_3d",
-          "icon": "inspect",
-          "x": 91,
-          "y": 36,
-          "label": "近距检视祭坛断剑",
-          "nextNode": "node_02_altar_explore"
-        },
-        {
-          "id": "hs_trigger_secret_door",
-          "icon": "pin",
-          "x": 24,
-          "y": 52,
-          "label": "直面守墓大祭司",
-          "grantItem": "rune_sword",
-          "completeMission": "对峙触发 · 余烬审问",
-          "wantedDelta": 2,
-          "currencyDelta": 5000,
-          "nextNode": "node_02b_priest_confrontation"
         },
         {
           "id": "hs_inspect_lantern",
@@ -137,18 +115,31 @@
         }
       ],
       "preloadNext": [
-        "node_02_altar_explore",
-        "node_02b_priest_confrontation"
+        "node_02_altar_explore"
       ]
     },
     "node_02_altar_explore": {
       "type": "interactive_video",
       "title": "近距检视 · 破败祭坛",
-      "missionTitle": "Altar Inspection",
-      "missionObjective": "近距查探祭坛断剑与香灰徽章，或返回广场",
+      "missionTitle": "第一章 · 祭坛寻踪",
+      "missionObjective": "先翻检香灰中的徽章查明真相，再拔出祭坛断剑",
       "videoSrc": "/videos/altar_closeup_loop.mp4",
       "loop": true,
       "hotspots": [
+        {
+          "id": "hs_ash_medallion",
+          "icon": "question",
+          "x": 26,
+          "y": 63,
+          "label": "翻检香灰中的徽章",
+          "grantItem": "ash_medallion",
+          "sanityDelta": -10,
+          "currencyDelta": 1200,
+          "wantedDelta": 1,
+          "isPrimary": true,
+          "inspectItem": "ash_medallion",
+          "afterInspectNode": "node_02a_clue_revelation"
+        },
         {
           "id": "hs_broken_sword",
           "icon": "pin",
@@ -159,7 +150,10 @@
           "completeMission": "触剑惊动 · 大祭司阻拦",
           "wantedDelta": 2,
           "currencyDelta": 5000,
-          "nextNode": "node_02c_sword_pull_intercept"
+          "nextNode": "node_02c_sword_pull_intercept",
+          "isPrimary": true,
+          "requiredItem": "ash_medallion",
+          "lockedHint": "先翻检左侧香灰中的徽章，查明失踪线索"
         },
         {
           "id": "hs_inspect_rune_sword",
@@ -168,17 +162,6 @@
           "y": 48,
           "label": "360° 检视符文断剑",
           "inspectItem": "rune_sword"
-        },
-        {
-          "id": "hs_ash_medallion",
-          "icon": "question",
-          "x": 26,
-          "y": 63,
-          "label": "翻检香灰中的徽章",
-          "grantItem": "ash_medallion",
-          "sanityDelta": -10,
-          "currencyDelta": 1200,
-          "wantedDelta": 1
         },
         {
           "id": "hs_back_to_hub",
@@ -190,42 +173,31 @@
         }
       ],
       "preloadNext": [
-        "node_02c_sword_pull_intercept",
-        "node_02_sanctuary_hub"
+        "node_02a_clue_revelation",
+        "node_02c_sword_pull_intercept"
       ]
     },
-    "node_02b_priest_confrontation": {
+    "node_02a_clue_revelation": {
       "type": "video",
-      "title": "余烬审问 · 守墓大祭司的对峙",
-      "videoSrc": "/videos/priest_confrontation.mp4",
+      "title": "编号十三 · 失踪的真相",
+      "videoSrc": "/videos/clue_oath_revelation.mp4",
       "subtitles": [
         {
-          "start": 0.2,
-          "end": 5.65,
-          "text": "守墓大祭司：守夜人……拔出那把剑，深渊的火就会吞没整座圣堂。"
+          "start": 0.483,
+          "end": 5.3,
+          "text": "守夜人：徽章刻着十三，我姐姐的编号。"
         },
         {
-          "start": 6.15,
-          "end": 9.85,
-          "text": "守夜人：如果连余火都熄灭了，圣堂又何必存在？"
+          "start": 5.5,
+          "end": 9.052,
+          "text": "守夜人：她没死，就在这门后。"
         }
       ],
       "preloadNext": [
-        "node_03_secret_door_video",
-        "node_05_retreat_ending"
+        "node_02_altar_explore",
+        "node_02c_sword_pull_intercept"
       ],
-      "choices": [
-        {
-          "id": "defy_priest_pull_sword",
-          "label": "无视大祭司警告，拔出符文断剑",
-          "nextNode": "node_03_secret_door_video"
-        },
-        {
-          "id": "heed_priest_retreat",
-          "label": "遵从警告，转身退出圣堂",
-          "nextNode": "node_05_retreat_ending"
-        }
-      ]
+      "nextNode": "node_02_altar_explore"
     },
     "node_02c_sword_pull_intercept": {
       "type": "video",
@@ -244,18 +216,60 @@
         }
       ],
       "preloadNext": [
+        "node_02b_priest_confrontation"
+      ],
+      "nextNode": "node_02b_priest_confrontation"
+    },
+    "node_02b_priest_confrontation": {
+      "type": "video",
+      "title": "余烬审问 · 守墓大祭司的对峙",
+      "videoSrc": "/videos/priest_confrontation.mp4",
+      "subtitles": [
+        {
+          "start": 0.2,
+          "end": 5.65,
+          "text": "守墓大祭司：守夜人……拔出那把剑，深渊的火就会吞没整座圣堂。"
+        },
+        {
+          "start": 6.15,
+          "end": 9.85,
+          "text": "守夜人：如果连余火都熄灭了，圣堂又何必存在？"
+        }
+      ],
+      "preloadNext": [
+        "node_02d_priest_secret_truth"
+      ],
+      "nextNode": "node_02d_priest_secret_truth"
+    },
+    "node_02d_priest_secret_truth": {
+      "type": "video",
+      "title": "禁忌真相 · 门后的守夜人",
+      "videoSrc": "/videos/priest_secret_truth.mp4",
+      "subtitles": [
+        {
+          "start": 0.431,
+          "end": 6.0,
+          "text": "守墓大祭司：底下封的不是怪物，是上一任守夜人！"
+        },
+        {
+          "start": 7.239,
+          "end": 9.727,
+          "text": "守夜人：我知道，是我姐姐。"
+        }
+      ],
+      "preloadNext": [
         "node_03_secret_door_video",
         "node_05_retreat_ending"
       ],
       "choices": [
         {
-          "id": "force_pull_rune_sword",
-          "label": "无视阻拦，强行拔出符文断剑",
+          "id": "defy_priest_pull_sword",
+          "label": "无视禁忌，强行拔出符文断剑",
           "nextNode": "node_03_secret_door_video"
         },
         {
-          "id": "release_sword_retreat",
-          "label": "松手退后，暂离圣堂",
+          "id": "heed_priest_retreat",
+          "label": "相信大祭司，转身撤离圣堂",
           "nextNode": "node_05_retreat_ending"
         }
       ]
@@ -283,20 +297,20 @@
       "choices": [
         {
           "id": "use_ash_medallion",
-          "label": "把灰烬徽章嵌入暗门",
+          "label": "把灰烬徽章嵌入暗门，踏入地底深渊",
           "nextNode": "node_04_below_ending",
           "requiredItem": "ash_medallion"
         },
         {
-          "id": "retreat_from_door",
-          "label": "带着断剑撤出圣堂",
+          "id": "retreat_with_sword",
+          "label": "封存徽章，带走断剑离开圣堂",
           "nextNode": "node_05_retreat_ending"
         }
       ]
     },
     "node_04_below_ending": {
       "type": "video",
-      "title": "结局 · 地底余火",
+      "title": "踏入深渊",
       "videoSrc": "/videos/below_ending.mp4",
       "subtitles": [
         {
@@ -309,7 +323,29 @@
           "end": 9.65,
           "text": "守夜人：这一次，由守夜人亲自踏入深渊。"
         }
+      ],
+      "nextNode": "node_04b_abyss_hook",
+      "preloadNext": [
+        "node_04b_abyss_hook"
       ]
+    },
+    "node_04b_abyss_hook": {
+      "type": "video",
+      "title": "第一章完 · 地底余火",
+      "videoSrc": "/videos/abyss_cliffhanger_hook.mp4",
+      "subtitles": [
+        {
+          "start": 1.291,
+          "end": 3.472,
+          "text": "守夜人：那盏灯三年前就该灭了。"
+        },
+        {
+          "start": 6.785,
+          "end": 8.433,
+          "text": "守夜人：谁在下面提着它？"
+        }
+      ],
+      "preloadNext": []
     },
     "node_05_retreat_ending": {
       "type": "video",
@@ -326,7 +362,8 @@
           "end": 9.75,
           "text": "守夜人：带着断剑离开，至少今夜，圣堂归于沉寂。"
         }
-      ]
+      ],
+      "preloadNext": []
     }
   }
 }

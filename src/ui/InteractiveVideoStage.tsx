@@ -4,6 +4,45 @@ import type { InteractiveVideoNode, VideoHotspot } from '../core/types';
 import { assetPreloader } from '../core/AssetPreloader';
 import { resolveAssetUrl } from '../scene/gltfLoader';
 
+interface HotspotLadderState {
+  /** `requiredItem` 尚未持有：锁定态，不参与主线高亮，点击仍透传给 StoryEngine 弹出 `lockedHint` */
+  isLocked: boolean;
+  /** `grantItem` 已持有：阶梯已完成（例如徽章热点在看完动机过场回来后恢复普通已收集态） */
+  isCompleted: boolean;
+  /** 当前场景唯一的「下一步主线」：isPrimary 且未锁定、未完成的 hotspots 中按配置顺序的第一顺位 */
+  isActivePrimary: boolean;
+}
+
+/**
+ * 主线阶梯状态机（纯函数）：
+ * 1. requiredItem 未持有 → 锁定态（半透明暗灰 + 锁图标 + 「待查明线索」），绝不抢主线高亮；
+ * 2. grantItem 已持有 → 已完成（已收集态），不再抢主线高亮；
+ * 3. 其余 isPrimary 热点中的第一顺位 → 唯一主线呼吸高亮（古铜金光环 + 「主线」微标签）。
+ */
+export function resolveHotspotLadder(
+  hotspots: VideoHotspot[],
+  inventory: string[]
+): Map<string, HotspotLadderState> {
+  const states = new Map<string, HotspotLadderState>();
+  let activePrimaryId: string | null = null;
+
+  for (const hs of hotspots) {
+    const isLocked = Boolean(
+      hs.requiredItem && !inventory.includes(hs.requiredItem)
+    );
+    const isCompleted = Boolean(
+      hs.grantItem && inventory.includes(hs.grantItem)
+    );
+    const isActivePrimary = Boolean(
+      hs.isPrimary && !isLocked && !isCompleted && activePrimaryId === null
+    );
+    if (isActivePrimary) activePrimaryId = hs.id;
+    states.set(hs.id, { isLocked, isCompleted, isActivePrimary });
+  }
+
+  return states;
+}
+
 interface InteractiveVideoStageProps {
   nodeId: string;
   node: InteractiveVideoNode;
@@ -150,6 +189,12 @@ export const InteractiveVideoStage: React.FC<InteractiveVideoStageProps> = ({
     [node.hotspots, currentTime]
   );
 
+  // 当前阶梯：锁定 / 已完成 / 唯一主线高亮（仅在可见热点中选取，避免给尚未出现的热点预高亮）
+  const hotspotLadder = useMemo(
+    () => resolveHotspotLadder(visibleHotspots, inventory),
+    [visibleHotspots, inventory]
+  );
+
   // Gamepad API polling (A = button 0, B = button 1, D-Pad Up/Down = 12/13)
   useEffect(() => {
     let rafId = 0;
@@ -252,12 +297,12 @@ export const InteractiveVideoStage: React.FC<InteractiveVideoStageProps> = ({
         {!wardrobeOpen && (
           <div className="df-spatial-layer">
             {visibleHotspots.map((hs, idx) => {
-              const isLocked = Boolean(
-                hs.requiredItem && !inventory.includes(hs.requiredItem)
-              );
-              const isCollected = Boolean(
-                hs.grantItem && inventory.includes(hs.grantItem)
-              );
+              const { isLocked, isCompleted, isActivePrimary } =
+                hotspotLadder.get(hs.id) ?? {
+                  isLocked: false,
+                  isCompleted: false,
+                  isActivePrimary: false,
+                };
               const isFocused = idx === focusedHotspotIdx;
 
               return (
@@ -267,15 +312,42 @@ export const InteractiveVideoStage: React.FC<InteractiveVideoStageProps> = ({
                   style={{ left: `${hs.x}%`, top: `${hs.y}%` }}
                   className={`df-spatial-marker icon-${hs.icon ?? 'inspect'} ${
                     isLocked ? 'is-locked' : ''
-                  } ${isCollected ? 'is-collected' : ''} ${
-                    isFocused ? 'is-focused' : ''
-                  }`}
+                  } ${isCompleted ? 'is-collected' : ''} ${
+                    isActivePrimary ? 'is-primary-active' : ''
+                  } ${isFocused ? 'is-focused' : ''}`}
+                  title={
+                    isLocked
+                      ? hs.lockedHint ?? '待查明线索'
+                      : isActivePrimary
+                      ? `主线 · ${hs.label}`
+                      : undefined
+                  }
+                  aria-label={
+                    isLocked
+                      ? `${hs.label}（待查明线索）`
+                      : isActivePrimary
+                      ? `主线：${hs.label}`
+                      : hs.label
+                  }
                   onClick={() => onInteractHotspot(hs.id)}
                 >
+                  {isActivePrimary && (
+                    <span className="df-spatial-halo" aria-hidden="true" />
+                  )}
                   <span className="df-spatial-badge">
                     {isLocked ? <Lock size={14} /> : renderIcon(hs)}
                   </span>
                   <span className="df-spatial-label">{hs.label}</span>
+                  {isLocked && (
+                    <span className="df-spatial-hint" aria-hidden="true">
+                      待查明线索
+                    </span>
+                  )}
+                  {isActivePrimary && (
+                    <span className="df-spatial-tag" aria-hidden="true">
+                      主线
+                    </span>
+                  )}
                 </button>
               );
             })}

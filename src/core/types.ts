@@ -62,6 +62,8 @@ export interface Explore3DNode {
   type: 'explore_3d';
   title: string;
   subtitle?: string;
+  missionTitle?: string;
+  missionObjective?: string;
   modelSrc: string;
   hdriSrc?: string;
   ambientAudioSrc?: string;
@@ -77,6 +79,7 @@ export interface VideoHotspot {
   label: string;
   description?: string;
   icon?: VideoHotspotIcon;
+  isPrimary?: boolean;
   /** Percentage 0..100 within the 16:9 video frame */
   x: number;
   y: number;
@@ -84,7 +87,9 @@ export interface VideoHotspot {
   endTime?: number;
   grantItem?: string;
   inspectItem?: string;
+  afterInspectNode?: string;
   requiredItem?: string;
+  lockedHint?: string;
   sanityDelta?: number;
   wantedDelta?: number;
   currencyDelta?: number;

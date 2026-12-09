@@ -39,6 +39,7 @@ interface StoryStore {
   activeOutfitId: string | null;
   wardrobeOpen: boolean;
   inspectingItemId: string | null;
+  pendingAfterInspectNode: string | null;
   lastVideoFrameDataUrl: string | null;
   hasSave: boolean;
   bgmVolume: number;
@@ -77,6 +78,7 @@ interface StoryStore {
 
 const resetSceneState = {
   inspectingItemId: null,
+  pendingAfterInspectNode: null,
   lastVideoFrameDataUrl: null,
   preloadedAt60ForNode: null,
   wardrobeOpen: false,
@@ -114,7 +116,7 @@ function getNodePresentation(node: StoryNode, activeOutfitId: string | null) {
   const outfits = node.type === 'interactive_video' ? node.outfits : undefined;
   const completeMission = node.type === 'video' ? node.completeMission : undefined;
   return {
-    activeMission: node.type !== 'explore_3d' && node.missionTitle && !completeMission
+    activeMission: node.missionTitle && !completeMission
       ? { title: node.missionTitle, objective: node.missionObjective ?? '' }
       : null,
     activeOutfitId: outfits?.length && !outfits.some(({ id }) => id === activeOutfitId)
@@ -445,7 +447,7 @@ export const useStoryStore = create<StoryStore>((set, get) => ({
 
   interactVideoHotspot(hotspotId) {
     const {
-      graph, phase, inventory, sanity, maxSanity, wantedLevel, currency,
+      graph, phase, inventory, visitedNodes, sanity, maxSanity, wantedLevel, currency,
       getCurrentNode, getItemInfo, goToNode, saveGame,
     } = get();
     const node = getCurrentNode();
@@ -456,21 +458,26 @@ export const useStoryStore = create<StoryStore>((set, get) => ({
     const nextNode = inspectItem ? undefined : hotspot.nextNode;
     const inspectingItemId = inspectItem ?? (nextNode ? undefined : grantItem);
     if (requiredItem && !inventory.includes(requiredItem)) {
-      set({ notification: `需要 ${getItemInfo(requiredItem)?.name ?? requiredItem}` });
+      set({ notification: hotspot.lockedHint ?? `需要 ${getItemInfo(requiredItem)?.name ?? requiredItem}` });
       return;
     }
     if (nextNode && !getNode(graph, nextNode)) return;
 
     const acquired = grantItem && !inventory.includes(grantItem) ? grantItem : undefined;
+    const afterInspectNode = hotspot.afterInspectNode;
+    const pendingAfterInspectNode = inspectingItemId && afterInspectNode &&
+      !visitedNodes.includes(afterInspectNode) && getNode(graph, afterInspectNode) ? afterInspectNode : null;
     set({
-      sanity: clampSanity(sanity + (sanityDelta ?? 0), maxSanity),
-      wantedLevel: clampWantedLevel(wantedLevel + (wantedDelta ?? 0)),
-      currency: currency + (currencyDelta ?? 0),
+      ...((!grantItem || acquired) && {
+        sanity: clampSanity(sanity + (sanityDelta ?? 0), maxSanity),
+        wantedLevel: clampWantedLevel(wantedLevel + (wantedDelta ?? 0)),
+        currency: currency + (currencyDelta ?? 0),
+      }),
       ...(acquired && {
         inventory: [...inventory, acquired],
         notification: `获得 ${getItemInfo(acquired)?.name ?? acquired}`,
       }),
-      ...(inspectingItemId && { inspectingItemId }),
+      ...(inspectingItemId && { inspectingItemId, pendingAfterInspectNode }),
       ...(openWardrobe && { wardrobeOpen: true }),
       ...(completeMission && { activeMission: null, missionBanner: completeMission }),
     });
@@ -499,11 +506,16 @@ export const useStoryStore = create<StoryStore>((set, get) => ({
   },
 
   openInspect(itemId) {
-    set({ inspectingItemId: itemId });
+    set({ inspectingItemId: itemId, pendingAfterInspectNode: null });
   },
 
   closeInspect() {
-    set({ inspectingItemId: null });
+    const { pendingAfterInspectNode, goToNode } = get();
+    if (pendingAfterInspectNode) {
+      goToNode(pendingAfterInspectNode);
+    } else {
+      set({ inspectingItemId: null });
+    }
   },
 
   adjustSanity(delta) {
