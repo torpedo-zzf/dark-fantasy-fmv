@@ -171,6 +171,21 @@ interface RelicAuraProfile {
   fallbackAnchor?: Vec3Tuple;
   /** 自发光贴图（火苗 / 炭火）的闪烁幅度与速度 */
   emissive?: { amount: number; speed: number };
+  /**
+   * 强制使用双层石质展台。缺省按模型底部半径自动判断（自带大型基座的模型放不下展台）；
+   * 独立断剑这类「底部很窄、理应落在展台上」的圣物显式开启，避免换模型后被误判。
+   */
+  useDais?: boolean;
+  /**
+   * 归一化后整体下沉的量（世界单位，缺省 0）。给高挑圣物的顶部留出画面上缘的余量，
+   * 同时让环绕中心更贴近模型中心，360° 旋转时不易甩出画框。
+   */
+  centerOffsetY?: number;
+  /**
+   * 机位跟随补光：玩家 360° 转到背面时，正对相机的一面仍有光可读
+   * （断剑背面的「别拔。——十三」、徽章背面的「XIII / 拾叁」不再落入暗部）。
+   */
+  viewFill?: { color: string; intensity: number };
   lights?: AuraLightSpec[];
   layers?: AuraLayerSpec[];
 }
@@ -187,6 +202,8 @@ const DEFAULT_AURA_PROFILE: RelicAuraProfile = {
 
 const AURA_PROFILES: Record<string, RelicAuraProfile> = {
   // 符文断剑：冷金菲涅尔 + 符文呼吸光
+  // 独立竖直断剑（不含石台）：显式落在双层展台上；整体下沉 0.1 给剑首留出画面上缘余量；
+  // 背面刻着「别拔。——十三」，用一束提灯冷光色调的机位补光保证转到背面时铭文可读。
   rune_sword: {
     rimWarm: '#e2c27c',
     rimCold: '#8fa9d2',
@@ -195,8 +212,11 @@ const AURA_PROFILES: Record<string, RelicAuraProfile> = {
     pulseColor: '#e0a658',
     pulseStrength: 0.26,
     runeColor: '#c9973f',
+    useDais: true,
+    centerOffsetY: 0.1,
+    viewFill: { color: '#dfe9ff', intensity: 4 },
   },
-  // 灰烬徽章：苍蓝星纹呼吸光
+  // 灰烬徽章：苍蓝星纹呼吸光；背面钥匙孔上下刻着「XIII」「拾叁」，机位补光保证转到背面时可读
   ash_medallion: {
     rimWarm: '#a9cdf5',
     rimCold: '#5f93dc',
@@ -205,6 +225,7 @@ const AURA_PROFILES: Record<string, RelicAuraProfile> = {
     pulseColor: '#7db4ff',
     pulseStrength: 0.32,
     runeColor: '#6f9fe0',
+    viewFill: { color: '#ffe9cc', intensity: 1.6 },
   },
   // 古铜提灯：幽蓝 / 暖琥珀混合摇曳火光 + 上升火星与盐雾
   brass_lantern: {
@@ -761,13 +782,51 @@ function injectRelicRim(
   };
 }
 
+/** 圣物贴图的各向异性过滤上限（实际取值不超过渲染器支持的上限） */
+const RELIC_TEXTURE_ANISOTROPY = 16;
+
+/** 标准 PBR 材质上承载贴图的槽位（ORM 贴图会同时出现在 roughness / metalness / ao 三个槽位） */
+const TEXTURE_SLOTS = [
+  'map',
+  'normalMap',
+  'emissiveMap',
+  'roughnessMap',
+  'metalnessMap',
+  'aoMap',
+] as const;
+
 /**
- * 为模型开启投影 / 受影并注入边缘光。
+ * 为圣物贴图开启各向异性过滤。
+ *
+ * 断剑背面的铭文条只有约 0.04 个单位宽，贴图在这一方向上被压缩了三十多倍：
+ * 普通三线性 mipmap 会按最大压缩率选层，把笔画平均成一条细线；各向异性过滤沿长轴多采样，
+ * 铭文笔画才分辨得出来。斜视角下的金属 / 皮革纹理也因此更清晰。
+ * 只改采样参数，不新增贴图，贴图仍随模型 `.dispose()` 释放。
+ */
+function sharpenRelicTextures(
+  material: THREE.MeshStandardMaterial,
+  maxAnisotropy: number
+): void {
+  const anisotropy = Math.min(RELIC_TEXTURE_ANISOTROPY, maxAnisotropy);
+  if (anisotropy <= 1) return;
+  const seen = new Set<THREE.Texture>();
+  for (const slot of TEXTURE_SLOTS) {
+    const texture = material[slot];
+    if (!texture || seen.has(texture)) continue;
+    seen.add(texture);
+    texture.anisotropy = anisotropy;
+    texture.needsUpdate = true;
+  }
+}
+
+/**
+ * 为模型开启投影 / 受影、注入边缘光并提高贴图采样质量。
  * 返回撤销函数（供 React 托管的程序化模型在卸载时还原）与带自发光贴图的材质列表。
  */
 function prepareRelic(
   root: THREE.Object3D,
-  rimUniforms: RelicRimUniforms
+  rimUniforms: RelicRimUniforms,
+  maxAnisotropy = 1
 ): {
   undo: () => void;
   emissiveMaterials: LoadedRelic['emissiveMaterials'];
@@ -790,6 +849,7 @@ function prepareRelic(
       }
       patched.add(material);
       undo.push(injectRelicRim(material, rimUniforms));
+      sharpenRelicTextures(material, maxAnisotropy);
       if (material.emissiveMap) {
         emissiveMaterials.push({
           material,
@@ -1183,6 +1243,35 @@ const RelicAuraFx: React.FC<{
 type OrbitControlsHandle = React.ComponentRef<typeof OrbitControls>;
 
 /**
+ * 机位跟随补光：一束随相机移动的平行光（不投影），始终从相机左上方照向圣物。
+ *
+ * 场景主光固定在正面（聚光灯 + 暖色环境光），玩家 360° 转到背面时，正对相机的那一面会落入暗部；
+ * 这束补光保证背面铭文（断剑「别拔。——十三」、徽章「XIII / 拾叁」）在任何方位都有光可读。
+ * 偏移按相机距离等比缩放，缩放检视时光线与视线的夹角保持不变。
+ * 平行光不创建阴影贴图，没有 GPU 资源，无需 dispose。
+ */
+const ViewFillLight: React.FC<{ color: string; intensity: number }> = ({
+  color,
+  intensity,
+}) => {
+  const lightRef = useRef<THREE.DirectionalLight>(null);
+  const offset = useMemo(() => new THREE.Vector3(), []);
+
+  useFrame(({ camera }) => {
+    const light = lightRef.current;
+    if (!light) return;
+    // 相机局部坐标下约 14° 的「左上方」偏移：略偏离光轴，刻痕起伏仍有明暗
+    offset
+      .set(-0.2, 0.16, 0)
+      .multiplyScalar(camera.position.length())
+      .applyQuaternion(camera.quaternion);
+    light.position.copy(camera.position).add(offset);
+  });
+
+  return <directionalLight ref={lightRef} color={color} intensity={intensity} />;
+};
+
+/**
  * 检视机位控制：默认极慢的 360° 自动缓转（拖拽时暂停，松开后稍等片刻再恢复），
  * 并支持从任意机位平滑复位到最佳检视机位。
  */
@@ -1283,6 +1372,8 @@ const InspectedMesh: React.FC<{ item: InventoryItem; isMobile: boolean }> = ({
 }) => {
   const profile = getRelicAuraProfile(item.id);
   const rimUniforms = useMemo(() => createRelicRimUniforms(profile), [profile]);
+  const gl = useThree((state) => state.gl);
+  const maxAnisotropy = gl.capabilities.getMaxAnisotropy();
   const [loaded, setLoaded] = useState<LoadedRelic | null>(null);
   const [layout, setLayout] = useState<{ floorY: number; hasDais: boolean }>({
     floorY: DEFAULT_FLOOR_Y,
@@ -1319,8 +1410,11 @@ const InspectedMesh: React.FC<{ item: InventoryItem; isMobile: boolean }> = ({
         const maxDim = Math.max(size.x, size.y, size.z, 0.001);
         const scale = RELIC_FIT_SIZE / maxDim;
         const bottomY = (box.min.y - center.y) * scale;
+        const centerOffsetY = profile.centerOffsetY ?? 0;
         gltf.scene.scale.setScalar(scale);
         gltf.scene.position.copy(center.multiplyScalar(-scale));
+        // 居中高度微调：整体下沉，展台 / 地面随模型底部（floorY）一起下移
+        gltf.scene.position.y -= centerOffsetY;
         gltf.scene.updateMatrixWorld(true);
 
         // 特效挂点：把 .glb 里预留的节点位置换算到归一化后的根空间
@@ -1331,16 +1425,22 @@ const InspectedMesh: React.FC<{ item: InventoryItem; isMobile: boolean }> = ({
           ? anchorNode.getWorldPosition(new THREE.Vector3())
           : null;
 
-        const { emissiveMaterials } = prepareRelic(gltf.scene, rimUniforms);
+        const { emissiveMaterials } = prepareRelic(
+          gltf.scene,
+          rimUniforms,
+          maxAnisotropy
+        );
         setLoaded({
           scene: gltf.scene,
-          floorY: bottomY,
+          floorY: bottomY - centerOffsetY,
           anchor,
           emissiveMaterials,
         });
         setLayout({
-          floorY: bottomY,
-          hasDais: measureBaseRadius(gltf.scene, bottomY) <= DAIS_MAX_BASE_RADIUS,
+          floorY: bottomY - centerOffsetY,
+          hasDais:
+            profile.useDais ??
+            measureBaseRadius(gltf.scene, bottomY) <= DAIS_MAX_BASE_RADIUS,
         });
         setFxAnchor(anchor ? { itemId: item.id, position: anchor } : null);
       },
@@ -1353,7 +1453,7 @@ const InspectedMesh: React.FC<{ item: InventoryItem; isMobile: boolean }> = ({
     return () => {
       cancelled = true;
     };
-  }, [item.id, item.modelSrc, profile, rimUniforms]);
+  }, [item.id, item.modelSrc, profile, rimUniforms, maxAnisotropy]);
 
   useEffect(() => {
     return () => {
@@ -1380,14 +1480,19 @@ const InspectedMesh: React.FC<{ item: InventoryItem; isMobile: boolean }> = ({
       RELIC_FIT_SIZE / Math.max(size.x, size.y, size.z, 0.001)
     );
     fit.scale.setScalar(scale);
-    fit.position.y = -center.y * scale;
+    const centerOffsetY = profile.centerOffsetY ?? 0;
+    fit.position.y = -center.y * scale - centerOffsetY;
 
-    const { undo } = prepareRelic(root, rimUniforms);
+    const { undo } = prepareRelic(root, rimUniforms, maxAnisotropy);
     const bottomY = (box.min.y - center.y) * scale;
-    const floorY = Number.isFinite(bottomY) ? bottomY : DEFAULT_FLOOR_Y;
+    const floorY = Number.isFinite(bottomY)
+      ? bottomY - centerOffsetY
+      : DEFAULT_FLOOR_Y;
     setLayout({
       floorY,
-      hasDais: measureBaseRadius(root, floorY) <= DAIS_MAX_BASE_RADIUS,
+      hasDais:
+        profile.useDais ??
+        measureBaseRadius(root, bottomY) <= DAIS_MAX_BASE_RADIUS,
     });
     const [fx, fy, fz] = profile.fallbackAnchor ?? [];
     setFxAnchor(
@@ -1403,7 +1508,7 @@ const InspectedMesh: React.FC<{ item: InventoryItem; isMobile: boolean }> = ({
         : null
     );
     return undo;
-  }, [loaded, item.id, profile, rimUniforms]);
+  }, [loaded, item.id, profile, rimUniforms, maxAnisotropy]);
 
   // 火苗 / 炭火自发光随闪烁曲线起伏（符文断剑与灰烬徽章由着色器内的呼吸节律负责）
   useFrame((state) => {
@@ -1444,6 +1549,12 @@ const InspectedMesh: React.FC<{ item: InventoryItem; isMobile: boolean }> = ({
           anchor={activeAnchor}
           profile={profile}
           isMobile={isMobile}
+        />
+      )}
+      {profile.viewFill && (
+        <ViewFillLight
+          color={profile.viewFill.color}
+          intensity={profile.viewFill.intensity}
         />
       )}
     </>

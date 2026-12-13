@@ -2,6 +2,7 @@
 
 import bpy
 import numpy as np
+from pathlib import Path
 
 
 SIZE = 1024
@@ -28,6 +29,184 @@ CENSER = {
     "iron": (0, 0, 2), "bronze": (2, 0, 1), "bright_bronze": (3, 0, 1),
     "coal": (2, 1, 1), "leather": (3, 1, 1),
 }
+
+# Two independent face charts prevent mirrored clues when the relic is turned.
+RELIC_V3 = {
+    "v3_face": (0, 0, 2), "v3_back": (2, 0, 2),
+    "v3_bronze": (0, 2, 2), "v3_ash": (2, 2, 1),
+    "v3_gold": (3, 2, 1), "v3_dark": (2, 3, 1),
+}
+SWORD_V3 = {
+    "v3_runes": (0, 0, 2), "v3_warning": (2, 0, 2),
+    "v3_steel": (0, 2, 2), "v3_iron": (2, 2, 1),
+    "v3_leather": (3, 2, 1), "v3_edge": (2, 3, 1),
+}
+
+
+def glyph_mask(text, size, box, *, stretch=False):
+    """Rasterize actual system font outlines, with no Pillow or external tools.
+
+    Blender's FreeType tessellation handles TTC Chinese fonts. Rasterizing its
+    triangles also preserves the counters in 拾/叁 rather than filling holes.
+    Coordinates are bottom-up, exactly like glTF UVs and Blender image pixels.
+    """
+    candidates = ("/System/Library/Fonts/Supplemental/Songti.ttc",
+                  "/System/Library/Fonts/STHeiti Medium.ttc")
+    path = next((p for p in candidates if Path(p).exists()), None)
+    if path is None:
+        raise RuntimeError("Install a Chinese Songti/STHeiti font before building relic clues")
+    font = bpy.data.fonts.load(path, check_existing=True)
+    curve = bpy.data.curves.new("Temporary Chinese glyph outlines", "FONT")
+    curve.body, curve.font, curve.size = text, font, 1
+    curve.resolution_u = 12
+    obj = bpy.data.objects.new("Temporary clue rasterizer", curve)
+    bpy.context.collection.objects.link(obj)
+    bpy.context.view_layer.update()
+    evaluated = obj.evaluated_get(bpy.context.evaluated_depsgraph_get())
+    data = evaluated.to_mesh()
+    data.calc_loop_triangles()
+    if len(data.loop_triangles) < 8:
+        raise RuntimeError(f"Font has no usable outlines for {text!r}")
+    vertices = np.asarray([tuple(v.co)[:2] for v in data.vertices])
+    minimum, maximum = vertices.min(axis=0), vertices.max(axis=0)
+    x0, y0, x1, y1 = np.asarray(box) * size * 2
+    scale = np.asarray(((x1 - x0) / (maximum[0] - minimum[0]),
+                        (y1 - y0) / (maximum[1] - minimum[1])))
+    if not stretch:
+        scale = min(scale)
+    vertices = (vertices - (minimum + maximum) / 2) * scale + ((x0 + x1) / 2, (y0 + y1) / 2)
+    mask = np.zeros((size * 2, size * 2), dtype=np.float32)
+    for triangle in data.loop_triangles:
+        a, b, c = vertices[list(triangle.vertices)]
+        low = np.maximum(np.floor(np.minimum.reduce((a, b, c))).astype(int), 0)
+        high = np.minimum(np.ceil(np.maximum.reduce((a, b, c))).astype(int) + 1, size * 2)
+        yy, xx = np.mgrid[low[1]:high[1], low[0]:high[0]] + .5
+        edges = [(xx - p[0]) * (q[1] - p[1]) - (yy - p[1]) * (q[0] - p[0])
+                 for p, q in ((a, b), (b, c), (c, a))]
+        inside = ((edges[0] >= 0) & (edges[1] >= 0) & (edges[2] >= 0)) | \
+                 ((edges[0] <= 0) & (edges[1] <= 0) & (edges[2] <= 0))
+        mask[low[1]:high[1], low[0]:high[0]][inside] = 1
+    evaluated.to_mesh_clear()
+    bpy.data.objects.remove(obj, do_unlink=True)
+    bpy.data.curves.remove(curve)
+    return mask.reshape(size, 2, size, 2).mean(axis=(1, 3))
+
+
+def dilate(mask):
+    padded = np.pad(mask, 1)
+    return np.maximum.reduce([padded[y:y + len(mask), x:x + len(mask)]
+                              for y in range(3) for x in range(3)])
+
+
+def relic_tile(name, size, seed):
+    """Physically distinct bronze, powder ash, steel and recessed clue fields."""
+    rng = np.random.default_rng(seed)
+    v, u = np.mgrid[0:size, 0:size].astype(np.float32) / (size - 1)
+    cloud = noise(rng, u, v, 7, 9)
+    grain = noise(rng, u, v, 173, 181)
+    grit = rng.random(u.shape, dtype=np.float32)
+    height = .035 * grain + .012 * grit
+    emission = np.zeros((*u.shape, 3), dtype=np.float32)
+    cavity = np.ones_like(u)
+    if name in {"v3_face", "v3_back", "v3_bronze", "v3_gold", "v3_dark"}:
+        patina = clip((cloud * .75 + grain * .25 - .29) * 1.6)
+        wear = clip((grain - .40) * 2)
+        color = mix((66, 53, 37), (122, 103, 70), wear * .65 + cloud * .15)
+        color = mix(color, (43, 64, 53), patina * (.88 if name == "v3_back" else .65))
+        color *= (.88 + .22 * grit)[..., None]
+        rough = .52 + .27 * patina + .12 * grit
+        metal = .89 - .48 * patina
+        height -= .035 * patina
+        if name == "v3_gold":
+            color = mix(color, (177, 153, 105), .33 + .3 * wear)
+            rough -= .14
+        if name in {"v3_face", "v3_dark"}:
+            color *= .57
+        if name == "v3_back":
+            # A broad, high-contrast incised clue below the real keyhole cavity.
+            clue = glyph_mask("拾叁", size, (.22, .12, .78, .34))
+            roman = glyph_mask("XIII", size, (.37, .79, .63, .87))
+            clue = np.maximum(clue, roman)
+            lip = clip(dilate(clue) - clue)
+            color = mix(color, (17, 24, 20), dilate(clue) * .85)
+            color = mix(color, (199, 204, 182), clue * .96)
+            color = mix(color, (116, 123, 108), lip * .55)
+            height -= clue * 1.1
+            rough = rough * (1 - clue) + .95 * clue
+            metal = metal * (1 - clue) + .05 * clue
+            cavity -= clue * .22
+    elif name == "v3_ash":
+        lumps = grain * .45 + grit * .55
+        color = mix((86, 88, 81), (150, 152, 141), lumps)
+        height = .09 * grain + .06 * grit
+        rough, metal = .94 + .06 * grit, np.zeros_like(u)
+    elif name == "v3_leather":
+        seam = np.sin((v * 32 + .04 * cloud) * np.pi * 2)
+        color = mix((24, 11, 6), (85, 38, 17), .3 * cloud + .4 * grain)
+        height += .02 * seam
+        rough, metal = .77 + .19 * grit, np.zeros_like(u)
+    else:
+        hammer = noise(rng, u, v, 101, 17)
+        stain = clip((cloud - .50) * 2)
+        color = mix((43, 48, 50), (105, 111, 109), .38 * grain + .26 * hammer)
+        color = mix(color, (63, 43, 30), stain * .3)
+        rough, metal = .39 + .24 * grain + .12 * stain, .94 - .17 * stain
+        if name == "v3_edge":
+            color *= 1.6
+            rough -= .12
+        if name == "v3_iron":
+            color *= .70
+        cracks = joints(rng, u, v, 12)
+        fracture = np.exp(-cracks * 230) * clip((cloud - .18) * 3)
+        color *= (1 - .60 * fracture)[..., None]
+        height -= fracture * .12
+        if name == "v3_runes":
+            distance = np.full_like(u, 1)
+            incise(distance, u, v, [(.5, .055), (.5, .95)])
+            for index in range(11):
+                cy = .09 + index * .076
+                if index in (2, 6, 9):
+                    glyph_shape(distance, u, v, 0, .5, cy, .25, .060)
+                else:
+                    sign = 1 if index % 2 else -1
+                    incise(distance, u, v, [(.5, cy), (.5 + sign * .23, cy + .024),
+                                           (.5 + sign * .23, cy + .041)])
+                    incise(distance, u, v, [(.5, cy + .020), (.5 - sign * .17, cy + .035)])
+            core = np.exp(-(distance / .0080) ** 2)
+            trough = np.exp(-(distance / .014) ** 2)
+            color = mix(color, (21, 13, 6), trough)
+            color = mix(color, (255, 158, 28), core)
+            emission = mix((0, 0, 0), (255, 183, 45), core * (.82 + .18 * grit)) / 255
+            height -= trough * .65
+            rough += trough * .2
+        elif name == "v3_warning":
+            # Seven vertical signs. Dashes are vertical, as in traditional
+            # vertical Chinese typography; every Chinese glyph stays upright.
+            clue = np.zeros_like(u)
+            for index, char in enumerate("别拔。——十三"):
+                top = .91 - index * .101
+                if char == "—":
+                    mark = ((abs(u - .5) < .018) & (abs(v - (top - .033)) < .030)).astype(float)
+                elif char == "。":
+                    mark = glyph_mask(char, size, (.68, top - .064, .84, top - .054), stretch=True)
+                else:
+                    mark = glyph_mask(char, size, (.10, top - .072, .90, top), stretch=True)
+                clue = np.maximum(clue, mark)
+            edge = clip(dilate(clue) - clue)
+            color = mix(color, (7, 13, 17), dilate(clue) * .98)
+            color = mix(color, (178, 209, 218), clue)
+            height -= clue * 1.6
+            rough = rough * (1 - clue) + .74 * clue
+            emission = mix((0, 0, 0), (45, 83, 106), clue) / 255
+            cavity -= .4 * clue
+    dy, dx = np.gradient(height)
+    # The 512px clue tiles retain crisp cut lips after WebP compression.
+    strength = 3.8 if name in {"v3_back", "v3_warning"} else 2.0
+    nx, ny = -dx * strength, -dy * strength
+    normal = np.stack((nx, ny, np.ones_like(u)), -1)
+    normal /= np.linalg.norm(normal, axis=-1, keepdims=True)
+    orm = np.stack((cavity, np.broadcast_to(rough, u.shape), np.broadcast_to(metal, u.shape)), -1)
+    return clip(color / 255), normal * .5 + .5, clip(orm), emission
 
 
 def clip(value):
@@ -239,6 +418,11 @@ def image(name, pixels, data):
     if data:
         packed.colorspace_settings.name = "Non-Color"
     rgba = np.ones((SIZE, SIZE, 4), dtype=np.float32)
+    if not data and name.startswith("V3"):
+        # Image.pixels are scene-linear, while our authored colors are sRGB.
+        # Data maps must never receive this transfer function.
+        pixels = np.where(pixels <= .04045, pixels / 12.92,
+                          ((pixels + .055) / 1.055) ** 2.4)
     rgba[..., :3] = clip(pixels)
     packed.pixels.foreach_set(rgba.ravel())
     packed.update()
@@ -255,7 +439,8 @@ class Atlas:
         channels[2][:] = (1, 1, 0)
         for index, (surface, (column, row, span)) in enumerate(layout.items()):
             x, y, extent = int(column * 256), int(row * 256), int(span * 256)
-            maps = tile(surface, extent - 2 * BLEED, seed=3541 + index * 113)
+            maker = relic_tile if surface.startswith("v3_") else tile
+            maps = maker(surface, extent - 2 * BLEED, seed=3541 + index * 113)
             for pixels, channel in zip(channels, maps):
                 pixels[y:y + extent, x:x + extent] = np.pad(channel, ((BLEED, BLEED), (BLEED, BLEED), (0, 0)), mode="edge")
         images = [image(f"{name} {label}", table, index in (1, 2))

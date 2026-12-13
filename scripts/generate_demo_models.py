@@ -1,7 +1,7 @@
-"""Generate the sanctuary altar and chapter relics with Blender 5.2.
+"""Generate the two v3 clue relics and optional chapter relics with Blender 5.2.
 
 Run with: blender -b --factory-startup --python-exit-code 1 \
-    -P scripts/generate_demo_models.py -- assets_raw/tripo_models
+    -P scripts/generate_demo_models.py -- public/models --verify /tmp/relic-v3-verify
 
 For the compressed lantern and staff only, pass: -- public/models --chapter-relics
 
@@ -14,6 +14,7 @@ from math import cos, pi, sin, sqrt
 from pathlib import Path
 import random
 import sys
+import json
 
 import bmesh
 import bpy
@@ -22,7 +23,7 @@ from mathutils.geometry import interpolate_bezier
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from demo_model_textures import ALTAR, CENSER, LANTERN, RELIC, Atlas
+from demo_model_textures import ALTAR, CENSER, LANTERN, RELIC, RELIC_V3, SWORD_V3, Atlas
 
 
 TAU = 2 * pi
@@ -663,13 +664,182 @@ def bounds():
     return Vector([min(point[i] for point in points) for i in range(3)]), Vector([max(point[i] for point in points) for i in range(3)])
 
 
+def remap_medallion(obj, atlas):
+    """Back charts run right-to-left in object space, so viewed text is upright."""
+    data = obj.data
+    uv = data.uv_layers.active.uv
+    for polygon in data.polygons:
+        side = polygon.normal.z
+        for loop in polygon.loop_indices:
+            x, y, _ = data.vertices[data.loops[loop].vertex_index].co
+            surface = "v3_back" if side < -.75 else "v3_face" if side > .75 else "v3_bronze"
+            uv[loop].vector = atlas.uv(surface, .5 + (-x if side < 0 else x) / .70, .5 + y / .70)
+
+
 def build_medallion():
-    atlas = Atlas("Ash reliquary bronze and abyssal crystal", RELIC)
-    medallion(atlas, Matrix.Rotation(pi / 2, 4, "X"), display=True)
+    """Solid aged bronze, interlaced Gothic hexagram, powder ash and cut keyhole."""
+    atlas = Atlas("V3 ash medallion • 拾叁 • incised bronze", RELIC_V3)
+    # Build in local XY, with +Z facing the player; turn to glTF +Z at the end.
+    body = lathe(atlas, "Solid weathered bronze medallion", [(-.027, .313), (-.024, .330),
+                 (.020, .330), (.028, .313)], "v3_bronze", sides=128)
+    keyhole = [(.075 * cos(a), .085 + .075 * sin(a))
+               for a in (-1.20 + (pi + 2.40) * i / 48 for i in range(49))]
+    keyhole += [(-.041, -.173), (.041, -.173)]
+    cutter = extrusion(atlas, "Temporary keyhole recess cutter", keyhole,
+                       [(-.080, 1), (.006, 1)], "v3_dark")
+    modifier = body.modifiers.new("Real recessed keyhole — not a black decal", "BOOLEAN")
+    modifier.operation, modifier.solver, modifier.object = "DIFFERENCE", "EXACT", cutter
+    bpy.context.view_layer.objects.active = body
+    bpy.ops.object.modifier_apply(modifier=modifier.name)
+    bpy.data.objects.remove(cutter, do_unlink=True)
+    remap_medallion(body, atlas)
+
+    # Separate front powder bed and two raised rims match the anchor's silhouette.
+    lathe(atlas, "Rough nonmetallic ash bed", [(.0281, .300), (.030, .300)],
+          "v3_ash", sides=128)
+    for radius, wire, depth in ((.320, .008, .029), (.302, .0044, .035),
+                                 (.322, .004, -.026)):
+        tube(atlas, "Double raised worn copper rim",
+             [(radius * cos(i * TAU / 128), radius * sin(i * TAU / 128), depth)
+              for i in range(128)], wire, "v3_gold", sides=8, closed=True)
+
+    def relief(name, path, width=.0085, depth=.043):
+        # Flat flanks and a high ridge, instead of round wire filigree.
+        rows = []
+        for i, (x, y) in enumerate(path):
+            a = Vector(path[max(0, i - 1)])
+            b = Vector(path[min(len(path) - 1, i + 1)])
+            direction = (b - a).normalized()
+            normal = Vector((-direction.y, direction.x))
+            foot = .0275 - (depth - .040) * .14
+            rows.append([(x + normal.x * offset, y + normal.y * offset, z)
+                         for offset, z in ((-width, foot), (-width, depth - .003), (0, depth + .007),
+                                           (width, depth - .003), (width, foot))])
+        profiles(atlas, name, rows, "v3_gold")
+
+    relief("Upright triangular six-point Gothic emblem",
+           [(0, .277), (-.205, -.153), (.205, -.153), (0, .277)], .010, .047)
+    relief("Inverted interlaced triangular emblem",
+           [(0, -.277), (-.205, .170), (0, .036), (.205, .170), (0, -.277)], .010, .052)
+    for sign in (-1, 1):
+        path = [(sign * x, y) for x, y in ((.197, .163), (.174, .066), (.176, -.043),
+                                          (.215, -.174), (.120, -.126), (.066, -.082),
+                                          (0, -.026))]
+        relief("Swept pointed-arch side tracery", path, .006, .046)
+        relief("Gothic central lancet", [(0, .232), (sign * .058, .120),
+                                         (sign * .072, .018), (sign * .047, -.048),
+                                         (0, -.091)], .0053, .049)
+    relief("Central vertical liturgical cross", [(0, -.250), (0, -.102), (0, .035), (0, .224)], .0046, .054)
+    relief("Cross arm", [(-.047, .147), (0, .154), (.047, .147)], .0043, .054)
+
+    # Real shallow granules catch light around and under the copper relief.
+    rng = random.Random(1303)
+    points, faces, occupied = [], [], {}
+    for _ in range(1150):
+        angle, r = rng.random() * TAU, .295 * sqrt(rng.random())
+        x, y = r * cos(angle), r * sin(angle)
+        radius = rng.uniform(.0014, .0039)
+        cell = (int(x / .008), int(y / .008))
+        neighbours = [grain for dx in (-1, 0, 1) for dy in (-1, 0, 1)
+                      for grain in occupied.get((cell[0] + dx, cell[1] + dy), [])]
+        if any((x - px) ** 2 + (y - py) ** 2 < (radius + pr + .0003) ** 2
+               for px, py, pr in neighbours):
+            continue
+        occupied.setdefault(cell, []).append((x, y, radius))
+        base = len(points)
+        points.extend([(x + radius * cos(a), y + radius * sin(a), .029)
+                       for a in (0, TAU / 3, 2 * TAU / 3)])
+        points.append((x + .0004, y, .0302 + radius * rng.uniform(.5, 1.2)))
+        faces.extend(tuple(base + j for j in tri) for tri in ((0, 2, 1), (0, 1, 3), (1, 2, 3), (2, 0, 3)))
+    mesh(atlas, "Loose uncemented pale incense ash granules", points, faces, "v3_ash")
+    # A little powder stays in the bottom of the keyhole recess, behind the lip.
+    extrusion(atlas, "Ash residue inside recessed keyhole", [(-.033, -.172), (.033, -.172),
+               (.030, -.161), (-.030, -.164)], [(.005, 1), (.003, .96)], "v3_ash")
+    for i in range(4):
+        center = (0 if i % 2 == 0 else .011, .354 + i * .044, .002 + .016 * (i % 2))
+        oval_link(atlas, "Bronze suspension bail" if i == 0 else "Short interlocking bronze chain",
+                  center, (.037 if i == 0 else .022, 0, 0),
+                  (0, .039 if i == 0 else .033, 0) if i % 2 == 0 else (0, 0, .033),
+                  .0075 if i == 0 else .006, "v3_bronze", segments=40)
+    transform = Matrix.Rotation(pi / 2, 4, "X")
+    for obj in bpy.context.scene.objects:
+        obj.data.transform(transform)
     minimum, maximum = bounds()
     center = (minimum + maximum) / 2
     for obj in bpy.context.scene.objects:
         obj.data.transform(Matrix.Translation(-center))
+
+
+def build_rune_sword():
+    """Only the reference sword: no altar, candles, socket, stone or floor."""
+    atlas = Atlas("V3 black steel • amber runes • 别拔。——十三", SWORD_V3)
+    face = Matrix.Rotation(pi / 2, 4, "X")
+    # Width changes at the ricasso and an asymmetric splintered fracture.
+    outline = [(-.061, 1.185), (-.061, 1.102), (-.079, 1.038), (-.061, 1.025),
+               (-.057, .222), (-.052, .161), (-.039, .182), (-.040, .114),
+               (-.027, .137), (-.019, .064), (-.009, .079), (.004, .014),
+               (.020, .063), (.017, .099), (.033, .077), (.029, .144),
+               (.045, .120), (.040, .177), (.053, .152), (.056, .213),
+               (.061, 1.025), (.079, 1.038), (.061, 1.102), (.061, 1.185)]
+    blade_rows = [[(x * width, y, depth) for x, y in outline]
+                  for depth, width in ((-.014, .76), (-.002, 1), (.002, 1), (.014, .76))]
+    def steel_chart(polygon, _vertex, point):
+        x, y, _ = point
+        return "v3_steel", .5 + x / .17, y / 1.20
+    profiles(atlas, "Wide double-edged black steel and jagged broken tip", blade_rows,
+             "v3_steel", transform=face, chart=steel_chart)
+    # Central inset strips follow the blade instead of floating on a display stand.
+    for back in (False, True):
+        sign = -1 if back else 1
+        chart = "v3_warning" if back else "v3_runes"
+        strip_outline = [(-.0205, .215), (-.0205, 1.151), (.0205, 1.151),
+                         (.0205, .215), (0, .163)]
+        def fuller_chart(polygon, _vertex, point, back=back, chart=chart):
+            x, y, _ = point
+            return chart, .5 + (-x if back else x) / .045, (y - .157) / 1.01
+        # Direct mesh construction allows an independent correctly oriented rear UV.
+        sections = [(sign * .0141, 1), (sign * .0155, .98)]
+        rows = [[(x * scale, y, z) for x, y in strip_outline] for z, scale in sections]
+        profiles(atlas, "Rear incised warning 别拔。——十三" if back else "Front amber emissive rune fuller",
+                 rows, chart, chart=fuller_chart, transform=face)
+    # Two raised Gothic ears flank the ricasso, just below the guard.
+    for sign in (-1, 1):
+        ear = [(sign * (x + .0012), y) for x, y in ((.035, 1.173), (.061, 1.176), (.062, 1.099),
+                (.079, 1.038), (.052, 1.049), (.034, 1.111))]
+        extrusion(atlas, "Pointed Gothic ricasso shoulder", ear,
+                  [(-.016, .92), (-.018, 1), (.018, 1), (.022, .88)], "v3_edge", transform=face)
+        guard = [(sign * x, y) for x, y in ((.008, 1.214), (.075, 1.204), (.150, 1.197),
+                 (.206, 1.207), (.216, 1.218), (.222, 1.174), (.208, 1.177),
+                 (.155, 1.184), (.075, 1.185), (.008, 1.169))]
+        extrusion(atlas, "Slightly down-curved dark iron crossguard with upturned quillon", guard,
+                  [(-.017, .88), (-.023, 1), (.023, 1), (.029, .88)], "v3_steel", transform=face)
+    extrusion(atlas, "Faceted guard center diamond", [(0, 1.156), (-.028, 1.188),
+               (0, 1.225), (.028, 1.188)], [(-.029, .75), (0, 1), (.034, .65)], "v3_edge", transform=face)
+
+    lathe(atlas, "Slender two-handed dark brown leather grip", [(1.208, .026), (1.220, .026),
+                 (1.360, .0215), (1.488, .023), (1.513, .024)], "v3_leather", sides=24, smooth=True)
+    path = []
+    for step in range(369):
+        t = step / 368
+        a = TAU * 23 * t
+        r = .022 + .003 * abs(2 * t - 1)
+        path.append((r * cos(a), r * sin(a), 1.220 + .284 * t))
+    tube(atlas, "Tightly wrapped leather cord and worn seams", path, .0022, "v3_leather", sides=6)
+    for z in (1.215, 1.358, 1.501):
+        lathe(atlas, "Dark steel grip binding collar", [(z, .025), (z + .003, .028),
+                  (z + .010, .028), (z + .013, .024)], "v3_edge", sides=32)
+    pommel = [(0, 1.635), (-.044, 1.600), (-.027, 1.571), (-.022, 1.511),
+              (.022, 1.511), (.027, 1.571), (.044, 1.600)]
+    extrusion(atlas, "Gothic diamond black steel pommel", pommel,
+              [(-.017, .78), (0, 1), (.020, .78)], "v3_steel", transform=face)
+    for side in (-1, 1):
+        tube(atlas, "Pommel inset lancet engraving", [(x, z, side * .018) for x, z in
+             ((-.020, 1.535), (-.022, 1.574), (0, 1.613), (.022, 1.574), (.020, 1.535))],
+             .0022, "v3_edge", sides=5, transform=face)
+    # Grounded and vertical; the existing inspector recenters the bounds itself.
+    minimum, _ = bounds()
+    for obj in bpy.context.scene.objects:
+        obj.data.transform(Matrix.Translation((0, 0, -minimum.z)))
 
 
 def export_model(output, build, *, web=False):
@@ -684,17 +854,104 @@ def export_model(output, build, *, web=False):
     correct_pivot = (minimum + maximum).length < 0.002 if centered_relic else abs(minimum.z) < 0.002
     if not 0 < triangles < 30_000 or not correct_pivot:
         raise RuntimeError(f"{output.name}: invalid triangle budget or pivot: {triangles}, {minimum}, {maximum}")
-    compression = dict(export_draco_mesh_compression_enable=True, export_image_format="WEBP",
-                       export_image_quality=82) if web else {}
+    compression = dict(export_draco_mesh_compression_enable=True,
+                       export_draco_mesh_compression_level=6,
+                       export_draco_position_quantization=16,
+                       export_draco_texcoord_quantization=14,
+                       export_image_format="WEBP", export_image_quality=95) if web else {}
     bpy.ops.export_scene.gltf(filepath=str(output), export_format="GLB", export_animations=False,
                               export_tangents=True, **compression)
     print(f"{output.name}: {triangles:,} triangles, bounds {tuple(minimum)} to {tuple(maximum)}")
+
+
+def verify_relic(output, directory):
+    """Read the delivered Draco/WebP GLB back, then render the actual shipped data."""
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    bpy.ops.import_scene.gltf(filepath=str(output))
+    parts = [obj for obj in bpy.context.scene.objects if obj.type == "MESH"]
+    minimum, maximum = bounds()
+    center = (minimum + maximum) / 2
+    triangles = sum(len(obj.data.loop_triangles) for obj in parts)
+    report = {"model": str(output), "blender": bpy.app.version_string,
+              "triangles": triangles, "bytes": output.stat().st_size,
+              "dimensions_m": list(maximum - minimum), "meshes": len(parts),
+              "font": "/System/Library/Fonts/Supplemental/Songti.ttc",
+              "clue": "拾叁 / XIII" if output.stem == "ash_medallion" else "别拔。——十三"}
+    assert 0 < triangles < 30000
+    assert all(obj.data.uv_layers for obj in parts)
+    assert all(not obj.data.validate() for obj in parts)
+    # Triangle/UV/winding checks do not mistake intentionally loose ash grains
+    # and interlocked chain rings for missing connected geometry.
+    issues = []
+    for obj in parts:
+        bm = bmesh.new()
+        bm.from_mesh(obj.data)
+        # The importer splits vertices at UV seams; weld only the audit copy.
+        bmesh.ops.remove_doubles(bm, verts=list(bm.verts), dist=1e-7)
+        bad = [face for face in bm.faces if face.calc_area() < 1e-12]
+        nonmanifold = [edge for edge in bm.edges if not edge.is_manifold]
+        if bad or nonmanifold:
+            issues.append({"mesh": obj.name, "zero_area": len(bad), "open_edges": len(nonmanifold)})
+        bm.free()
+    report["topology_issues"] = issues
+    scene = bpy.context.scene
+    scene.render.engine = "CYCLES"
+    scene.cycles.samples = 40
+    scene.cycles.use_denoising = True
+    scene.cycles.seed = 13
+    scene.render.resolution_x = 1100 if output.stem == "ash_medallion" else 850
+    scene.render.resolution_y = 1100 if output.stem == "ash_medallion" else 1500
+    scene.render.resolution_percentage = 100
+    scene.render.image_settings.file_format = "PNG"
+    scene.world = bpy.data.worlds.new("Neutral charcoal studio")
+    scene.world.use_nodes = True
+    scene.world.node_tree.nodes["Background"].inputs["Color"].default_value = (.045, .047, .044, 1)
+    scene.world.node_tree.nodes["Background"].inputs["Strength"].default_value = .35
+    scene.view_settings.view_transform = "AgX"
+    scene.view_settings.look = "AgX - Medium High Contrast"
+    camera_data = bpy.data.cameras.new("Readback verification camera")
+    camera = bpy.data.objects.new("Readback verification camera", camera_data)
+    bpy.context.collection.objects.link(camera)
+    camera_data.type = "ORTHO"
+    camera_data.ortho_scale = (maximum.z - minimum.z) * 1.17
+    scene.camera = camera
+    lights = []
+    height = maximum.z - minimum.z
+    for name, x, y, z, energy, size, color in (
+        ("Warm broad key", -.8, -1.1, .9, 160, 1.2, (1, .88, .70)),
+        ("Cool strip fill", .7, -.7, .1, 110, .9, (.69, .83, 1)),
+        ("High rim", .3, .5, .8, 140, .8, (1, .95, .81))):
+        data = bpy.data.lights.new(name, "AREA")
+        data.energy = energy * height ** 2
+        data.shape, data.size, data.color = "DISK", size * height, color
+        light = bpy.data.objects.new(name, data)
+        bpy.context.collection.objects.link(light)
+        light.location = center + Vector((x, y, z)) * height
+        light.rotation_euler = (center - light.location).to_track_quat("-Z", "Y").to_euler()
+        lights.append(light)
+    report["renders"] = []
+    for back in (False, True):
+        sign = 1 if back else -1
+        camera.location = center + Vector((0, sign * 3 * height, 0))
+        camera.rotation_euler = (center - camera.location).to_track_quat("-Z", "Y").to_euler()
+        # Mirror the studio positions, never the model or its glyphs.
+        if back:
+            for light in lights:
+                light.location.y = 2 * center.y - light.location.y
+                light.rotation_euler = (center - light.location).to_track_quat("-Z", "Y").to_euler()
+        filename = directory / f"{output.stem}_{'back' if back else 'front'}.png"
+        scene.render.filepath = str(filename)
+        bpy.ops.render.render(write_still=True)
+        report["renders"].append(str(filename))
+    (directory / f"{output.stem}_report.json").write_text(json.dumps(report, indent=2, ensure_ascii=False))
+    print("RESULT " + json.dumps(report, ensure_ascii=False))
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("directory", type=Path)
     parser.add_argument("--chapter-relics", action="store_true", help="Write the web-ready lantern and staff only")
+    parser.add_argument("--verify", type=Path, help="Re-import shipped GLBs and render front/back PNGs here")
     arguments = parser.parse_args(sys.argv[sys.argv.index("--") + 1:])
     directory = arguments.directory.resolve()
     directory.mkdir(parents=True, exist_ok=True)
@@ -702,5 +959,9 @@ if __name__ == "__main__":
         export_model(directory / "brass_lantern.glb", build_lantern, web=True)
         export_model(directory / "censer_staff.glb", build_staff, web=True)
     else:
-        export_model(directory / "tripo_cursed_sword.glb", build_altar)
-        export_model(directory / "ash_medallion.glb", build_medallion)
+        export_model(directory / "tripo_cursed_sword.glb", build_rune_sword, web=True)
+        export_model(directory / "ash_medallion.glb", build_medallion, web=True)
+        if arguments.verify:
+            arguments.verify.mkdir(parents=True, exist_ok=True)
+            for filename in ("ash_medallion.glb", "tripo_cursed_sword.glb"):
+                verify_relic(directory / filename, arguments.verify.resolve())
