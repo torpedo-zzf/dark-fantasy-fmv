@@ -5,10 +5,15 @@ import {
   Lock,
   Play,
   ScrollText,
+  Sparkles,
   Volume2,
   VolumeX,
 } from 'lucide-react';
-import type { InventoryItem, VideoNode } from '../core/types';
+import type {
+  InventoryItem,
+  VideoChoice,
+  VideoNode,
+} from '../core/types';
 import { assetPreloader } from '../core/AssetPreloader';
 import { resolveAssetUrl } from '../scene/gltfLoader';
 import { captureVideoFrame } from './InteractiveVideoStage';
@@ -17,11 +22,66 @@ import { captureVideoFrame } from './InteractiveVideoStage';
 const SUBTITLE_SYNC_INTERVAL_MS = 50;
 /** 进度通知阈值：跨过 60% 时通知 App 静默预加载下一分支（每个节点只通知一次） */
 const PRELOAD_NOTIFY_THRESHOLD = 0.6;
+/** 锁定抉择被点击后的提示停留时长（与 HUD toast 的 3.6s 一致） */
+const LOCKED_NOTICE_MS = 3600;
+
+/** 判定抉择门禁所需的玩家状态（与 `StoryEngine.chooseOption` 读取的字段一一对应） */
+export interface ChoiceGateState {
+  inventory: string[];
+  /** 灯火：与引擎的 `sanity` 同源同步（`minSanity` 沿用旧字段名，实际比较的是灯火） */
+  flame: number;
+  truth: number;
+  flags: Record<string, boolean | string>;
+}
+
+export interface ChoiceLockState {
+  /** 门禁未满足：按钮置灰加锁，点击仍透传给 StoryEngine 触发通知但不跳转 */
+  isLocked: boolean;
+  /** 锁定原因：与 StoryEngine `requirementHint` 弹出的通知逐字一致（优先 `choice.lockedHint`） */
+  hint: string | null;
+  /** 带 `requiredTruth` 的隐藏抉择；解锁后以暗金微光边框 + 「隐藏抉择」徽章呈现 */
+  isHidden: boolean;
+}
+
+/**
+ * 抉择门禁（纯函数）：判定顺序与兜底文案同 `StoryEngine.requirementHint` 完全一致，
+ * 保证面板上的锁态与引擎实际放行/拦截的结果永不分歧。
+ */
+export function resolveChoiceLock(
+  choice: VideoChoice,
+  gate: ChoiceGateState,
+  getItemInfo?: (id: string) => InventoryItem | undefined
+): ChoiceLockState {
+  let hint: string | null = null;
+  if (choice.requiredItem && !gate.inventory.includes(choice.requiredItem)) {
+    hint = `需要 ${getItemInfo?.(choice.requiredItem)?.name ?? choice.requiredItem}`;
+  } else if (choice.minSanity !== undefined && gate.flame < choice.minSanity) {
+    hint = '灯火不足，无法继续。';
+  } else if (
+    choice.requiredTruth !== undefined &&
+    gate.truth < choice.requiredTruth
+  ) {
+    hint = '真相碎片不足，请继续调查。';
+  } else if (choice.requiredFlag && !gate.flags[choice.requiredFlag]) {
+    hint = '尚未发现关键线索，请继续调查。';
+  }
+
+  return {
+    isLocked: hint !== null,
+    hint: hint === null ? null : choice.lockedHint ?? hint,
+    isHidden: choice.requiredTruth !== undefined,
+  };
+}
 
 interface VideoStageProps {
   nodeId: string;
   node: VideoNode;
-  sanity: number;
+  /** 灯火（0..100） */
+  flame: number;
+  /** 真相碎片 */
+  truth: number;
+  /** 剧情标志 */
+  flags: Record<string, boolean | string>;
   inventory: string[];
   audioMuted?: boolean;
   /** 影片音量（0..1），实时作用于 <video> 元素的 volume */
@@ -42,7 +102,9 @@ interface VideoStageProps {
 export const VideoStage: React.FC<VideoStageProps> = ({
   nodeId,
   node,
-  sanity,
+  flame,
+  truth,
+  flags,
   inventory,
   audioMuted = false,
   videoVolume = 1,
@@ -63,6 +125,8 @@ export const VideoStage: React.FC<VideoStageProps> = ({
   const [activeCueIndex, setActiveCueIndex] = useState(-1);
   const [showChoices, setShowChoices] = useState(false);
   const [needsManualPlay, setNeedsManualPlay] = useState(false);
+  /** 锁定抉择被点击后的就地提示（过场阶段 HUD 整体隐藏，引擎写入的通知无人承载） */
+  const [lockedNotice, setLockedNotice] = useState<string | null>(null);
 
   const firstFrameReportedRef = useRef(false);
   /** 自动起播每个节点实例只执行一次 */
@@ -103,6 +167,7 @@ export const VideoStage: React.FC<VideoStageProps> = ({
     setActiveCueIndex(-1);
     setShowChoices(false);
     setNeedsManualPlay(false);
+    setLockedNotice(null);
     firstFrameReportedRef.current = false;
     hasStartedRef.current = false;
     hasFinishedRef.current = false;
@@ -173,6 +238,30 @@ export const VideoStage: React.FC<VideoStageProps> = ({
   }, [syncPlayback]);
 
   useEffect(() => stopSubtitleSync, [stopSubtitleSync]);
+
+  useEffect(() => {
+    if (!lockedNotice) return;
+    const timer = window.setTimeout(() => setLockedNotice(null), LOCKED_NOTICE_MS);
+    return () => window.clearTimeout(timer);
+  }, [lockedNotice]);
+
+  /** 抉择门禁快照：仅在 inventory / 灯火 / 真相 / flags 变化时重算 */
+  const choiceGate = useMemo<ChoiceGateState>(
+    () => ({ inventory, flame, truth, flags }),
+    [inventory, flame, truth, flags]
+  );
+
+  /**
+   * 抉择点击入口：锁定选项也照常透传给 StoryEngine（`chooseOption` 触发通知但不跳转），
+   * 同时在抉择面板上就地提示锁定原因。
+   */
+  const handleChoiceClick = useCallback(
+    (choiceId: string, lock: ChoiceLockState) => {
+      if (lock.isLocked) setLockedNotice(lock.hint);
+      onSelectChoice(choiceId, finishedFrameRef.current);
+    },
+    [onSelectChoice]
+  );
 
   const handleFinish = useCallback(() => {
     if (hasFinishedRef.current) return;
@@ -466,34 +555,32 @@ export const VideoStage: React.FC<VideoStageProps> = ({
             <h3>{node.title}</h3>
             <div className="df-choices-list">
               {node.choices.map((choice) => {
-                const missingItem = Boolean(
-                  choice.requiredItem && !inventory.includes(choice.requiredItem)
-                );
-                const lowSanity = Boolean(
-                  choice.minSanity !== undefined && sanity < choice.minSanity
-                );
-                const disabled = missingItem || lowSanity;
+                const lock = resolveChoiceLock(choice, choiceGate, getItemInfo);
+                const isHiddenUnlocked = lock.isHidden && !lock.isLocked;
                 return (
                   <button
                     key={choice.id}
                     type="button"
-                    disabled={disabled}
-                    className={`df-choice-btn ${disabled ? 'is-disabled' : ''}`}
-                    onClick={() =>
-                      onSelectChoice(choice.id, finishedFrameRef.current)
-                    }
+                    data-choice-id={choice.id}
+                    aria-disabled={lock.isLocked}
+                    className={`df-choice-btn ${
+                      lock.isLocked ? 'is-locked' : ''
+                    } ${isHiddenUnlocked ? 'is-hidden-choice' : ''}`}
+                    onClick={() => handleChoiceClick(choice.id, lock)}
                   >
-                    <span className="df-choice-text">{choice.label}</span>
-                    {missingItem && (
+                    <span className="df-choice-main">
+                      <span className="df-choice-text">{choice.label}</span>
+                      {isHiddenUnlocked && (
+                        <span className="df-choice-hidden-tag">
+                          <Sparkles size={11} />
+                          隐藏抉择
+                        </span>
+                      )}
+                    </span>
+                    {lock.isLocked && (
                       <span className="df-choice-req">
-                        <Lock size={12} /> 需圣物:{' '}
-                        {getItemInfo?.(choice.requiredItem!)?.name ??
-                          choice.requiredItem}
-                      </span>
-                    )}
-                    {lowSanity && (
-                      <span className="df-choice-req">
-                        <Lock size={12} /> 需理智 ≥ {choice.minSanity}
+                        <Lock size={12} />
+                        <span>{lock.hint}</span>
                       </span>
                     )}
                   </button>
@@ -501,6 +588,12 @@ export const VideoStage: React.FC<VideoStageProps> = ({
               })}
             </div>
           </div>
+          {lockedNotice && (
+            <div className="df-toast df-choice-toast" role="status">
+              <Lock size={14} />
+              <span>{lockedNotice}</span>
+            </div>
+          )}
         </div>
       )}
     </div>

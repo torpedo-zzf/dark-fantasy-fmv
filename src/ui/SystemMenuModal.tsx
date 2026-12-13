@@ -312,7 +312,7 @@ export const SystemMenuModal: React.FC<SystemMenuModalProps> = ({
                             </span>
                             <span>
                               <Flame size={12} />
-                              理智 {summary.sanity}
+                              灯火 {summary.sanity}
                             </span>
                             <span>
                               <Gem size={12} />
@@ -549,7 +549,7 @@ export const SystemMenuModal: React.FC<SystemMenuModalProps> = ({
             )}
           </span>
           <span className="df-system-status">
-            {currentNodeTitle} · 理智 {sanity}/{maxSanity} · 圣物{' '}
+            {currentNodeTitle} · 灯火 {sanity}/{maxSanity} · 圣物{' '}
             {inventory.length}
           </span>
         </footer>

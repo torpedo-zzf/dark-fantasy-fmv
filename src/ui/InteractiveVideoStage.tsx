@@ -51,34 +51,56 @@ export interface HotspotBridge {
   originY: number;
 }
 
+/** 判定热点门禁所需的玩家状态（与 `StoryEngine.interactVideoHotspot` 读取的字段一一对应） */
+export interface HotspotGateState {
+  inventory: string[];
+  truth: number;
+  flags: Record<string, boolean | string>;
+  triggeredHotspots: string[];
+}
+
 interface HotspotLadderState {
-  /** `requiredItem` 尚未持有：锁定态，不参与主线高亮，点击仍透传给 StoryEngine 弹出 `lockedHint` */
+  /** `requiredItem` / `requiredTruth` / `requiredFlag` 任一不满足：锁定态，不参与主线高亮，点击仍透传给 StoryEngine 弹出 `lockedHint` */
   isLocked: boolean;
-  /** `grantItem` 已持有：阶梯已完成（例如徽章热点在看完动机过场回来后恢复普通已收集态） */
+  /** `once` 热点已触发过，或 `grantItem` 已持有：已完成（「已查明」态），不再抢主线高亮 */
   isCompleted: boolean;
   /** 当前场景唯一的「下一步主线」：isPrimary 且未锁定、未完成的 hotspots 中按配置顺序的第一顺位 */
   isActivePrimary: boolean;
 }
 
 /**
+ * 热点门禁（纯函数）：与 `StoryEngine.requirementHint` 的判定顺序和条件完全一致，
+ * 保证 UI 的锁态与引擎实际放行/拦截的结果永不分歧。
+ */
+export function isHotspotLocked(
+  hs: VideoHotspot,
+  gate: HotspotGateState
+): boolean {
+  return Boolean(
+    (hs.requiredItem && !gate.inventory.includes(hs.requiredItem)) ||
+      (hs.requiredTruth !== undefined && gate.truth < hs.requiredTruth) ||
+      (hs.requiredFlag && !gate.flags[hs.requiredFlag])
+  );
+}
+
+/**
  * 主线阶梯状态机（纯函数）：
- * 1. requiredItem 未持有 → 锁定态（半透明暗灰 + 锁图标 + 「待查明线索」），绝不抢主线高亮；
- * 2. grantItem 已持有 → 已完成（已收集态），不再抢主线高亮；
+ * 1. requiredItem / requiredTruth / requiredFlag 任一不满足 → 锁定态（半透明暗灰 + 锁图标 + 「待查明线索」），绝不抢主线高亮；
+ * 2. once 热点已触发过，或 grantItem 已持有 → 已完成（低调「已查明」态），不再抢主线高亮，但仍可点击复看 3D 检视 / 重读 OS；
  * 3. 其余 isPrimary 热点中的第一顺位 → 唯一主线呼吸高亮（古铜金光环 + 「主线」微标签）。
  */
 export function resolveHotspotLadder(
   hotspots: VideoHotspot[],
-  inventory: string[]
+  gate: HotspotGateState
 ): Map<string, HotspotLadderState> {
   const states = new Map<string, HotspotLadderState>();
   let activePrimaryId: string | null = null;
 
   for (const hs of hotspots) {
-    const isLocked = Boolean(
-      hs.requiredItem && !inventory.includes(hs.requiredItem)
-    );
+    const isLocked = isHotspotLocked(hs, gate);
     const isCompleted = Boolean(
-      hs.grantItem && inventory.includes(hs.grantItem)
+      (hs.once && gate.triggeredHotspots.includes(hs.id)) ||
+        (hs.grantItem && gate.inventory.includes(hs.grantItem))
     );
     const isActivePrimary = Boolean(
       hs.isPrimary && !isLocked && !isCompleted && activePrimaryId === null
@@ -95,6 +117,12 @@ interface InteractiveVideoStageProps {
   node: InteractiveVideoNode;
   activeOutfitId: string | null;
   inventory: string[];
+  /** 真相碎片：用于 `requiredTruth` 热点门禁 */
+  truth: number;
+  /** 剧情标志：用于 `requiredFlag` 热点门禁 */
+  flags: Record<string, boolean | string>;
+  /** 已触发过的热点 ID：用于 `once` 热点的「已查明」判定 */
+  triggeredHotspots: string[];
   wardrobeOpen: boolean;
   audioMuted: boolean;
   /** 影片音量（0..1），实时作用于两个 <video> 槽位 */
@@ -122,6 +150,9 @@ export const InteractiveVideoStage: React.FC<InteractiveVideoStageProps> = ({
   node,
   activeOutfitId,
   inventory,
+  truth,
+  flags,
+  triggeredHotspots,
   wardrobeOpen,
   audioMuted,
   videoVolume = 1,
@@ -312,8 +343,14 @@ export const InteractiveVideoStage: React.FC<InteractiveVideoStageProps> = ({
 
   // 当前阶梯：锁定 / 已完成 / 唯一主线高亮（仅在可见热点中选取，避免给尚未出现的热点预高亮）
   const hotspotLadder = useMemo(
-    () => resolveHotspotLadder(visibleHotspots, inventory),
-    [visibleHotspots, inventory]
+    () =>
+      resolveHotspotLadder(visibleHotspots, {
+        inventory,
+        truth,
+        flags,
+        triggeredHotspots,
+      }),
+    [visibleHotspots, inventory, truth, flags, triggeredHotspots]
   );
 
   // Gamepad API polling (A = button 0, B = button 1, D-Pad Up/Down = 12/13)
@@ -445,6 +482,7 @@ export const InteractiveVideoStage: React.FC<InteractiveVideoStageProps> = ({
                 <button
                   key={hs.id}
                   type="button"
+                  data-hotspot-id={hs.id}
                   style={{ left: `${hs.x}%`, top: `${hs.y}%` }}
                   className={`df-spatial-marker icon-${hs.icon ?? 'inspect'} ${
                     isLocked ? 'is-locked' : ''
@@ -456,6 +494,8 @@ export const InteractiveVideoStage: React.FC<InteractiveVideoStageProps> = ({
                       ? hs.lockedHint ?? '待查明线索'
                       : isActivePrimary
                       ? `主线 · ${hs.label}`
+                      : isCompleted
+                      ? `已查明 · ${hs.label}（可复看）`
                       : undefined
                   }
                   aria-label={
@@ -463,6 +503,8 @@ export const InteractiveVideoStage: React.FC<InteractiveVideoStageProps> = ({
                       ? `${hs.label}（待查明线索）`
                       : isActivePrimary
                       ? `主线：${hs.label}`
+                      : isCompleted
+                      ? `${hs.label}（已查明）`
                       : hs.label
                   }
                   onClick={() => triggerHotspot(hs, isLocked)}
@@ -477,6 +519,14 @@ export const InteractiveVideoStage: React.FC<InteractiveVideoStageProps> = ({
                   {isLocked && (
                     <span className="df-spatial-hint" aria-hidden="true">
                       待查明线索
+                    </span>
+                  )}
+                  {!isLocked && isCompleted && (
+                    <span
+                      className="df-spatial-hint is-done"
+                      aria-hidden="true"
+                    >
+                      已查明
                     </span>
                   )}
                   {isActivePrimary && (

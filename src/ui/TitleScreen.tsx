@@ -24,7 +24,7 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
         <p className="df-kicker">DARK FANTASY INTERACTIVE FMV ENGINE</p>
         <h1 className="df-main-title">{title}</h1>
         <p className="df-title-tagline">
-          灰烬熄灭之前，提灯步入沉没圣堂。每一次凝视与抉择，都将铭刻于理智与命运之中。
+          灰烬熄灭之前，提灯步入沉没圣堂。每一次凝视与抉择，都将铭刻于灯火与命运之中。
         </p>
 
         <div className="df-title-actions">

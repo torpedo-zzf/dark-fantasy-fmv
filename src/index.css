@@ -135,8 +135,9 @@ body,
   width: 100%;
   height: 100%;
   display: flex;
-  align-items: center;
-  justify-content: center;
+  /* 内容高于视口时改为纵向滚动；子项用 margin: auto 居中，
+     避免 align-items: center 把溢出部分裁在顶部而无法滚到 */
+  overflow-y: auto;
   background:
     radial-gradient(circle at 50% 35%, rgba(62, 46, 28, 0.28) 0%, transparent 55%),
     radial-gradient(circle at center, #14151e 0%, #060608 100%);
@@ -153,6 +154,7 @@ body,
 .df-title-content {
   position: relative;
   z-index: 2;
+  margin: auto;
   max-width: 620px;
   text-align: center;
   padding: 3rem 2.6rem;
@@ -192,6 +194,8 @@ body,
   letter-spacing: 0.1em;
   color: var(--df-parchment);
   text-shadow: 0 0 28px rgba(212, 165, 74, 0.28);
+  /* 长标题（如「C 线 · 视角翻转（隐藏）」）折行时两行等长，不留孤字 */
+  text-wrap: balance;
 }
 
 .df-title-tagline {
@@ -200,6 +204,8 @@ body,
   color: var(--df-parchment-muted);
   font-size: 0.94rem;
   line-height: 1.8;
+  /* 结语折行时两行等长，不留孤字 */
+  text-wrap: balance;
 }
 
 .df-title-actions {
@@ -237,12 +243,125 @@ body,
   color: var(--df-brass-bright);
 }
 
+/* 立场结算：与 HUD 顶部读数同一套色调 */
+.df-stat-box strong.is-seal {
+  color: #a9bdd8;
+}
+
+.df-stat-box strong.is-balanced {
+  color: var(--df-parchment);
+}
+
+.df-stat-box strong.is-rescue {
+  color: #f0a85a;
+}
+
+/* 章末钩子：待续 · 第二章「…」 */
+.df-ending-next {
+  margin: -1.1rem auto 1.8rem;
+  font-size: 0.8rem;
+  letter-spacing: 0.22em;
+  color: var(--df-brass);
+}
+
+.df-ending-gallery-title {
+  margin: 0 0 0.2rem;
+  font-size: 0.78rem;
+  letter-spacing: 0.16em;
+  color: var(--df-parchment-muted);
+}
+
+.df-ending-gallery-title strong {
+  margin-left: 0.35rem;
+  font-size: 0.95rem;
+  color: var(--df-brass-bright);
+  letter-spacing: 0.06em;
+}
+
+/* 坏结局 E4：冷暗底色 + 暗红徽记（不计入 X / 3 的分支图鉴） */
+.df-title-screen.is-bad-ending {
+  background:
+    radial-gradient(circle at 50% 35%, rgba(40, 14, 18, 0.34) 0%, transparent 55%),
+    radial-gradient(circle at center, #10131c 0%, #040406 100%);
+}
+
+.df-title-screen.is-bad-ending .df-crest {
+  border-color: #8f3a3a;
+  color: #d77a6c;
+  background: rgba(158, 45, 45, 0.1);
+  box-shadow: 0 0 24px rgba(158, 45, 45, 0.3);
+}
+
+.df-title-screen.is-bad-ending .df-kicker {
+  color: #c9705f;
+}
+
+.df-ending-badge.is-bad {
+  border-color: rgba(158, 45, 45, 0.6);
+  color: #e0a79b;
+  background: rgba(40, 14, 16, 0.72);
+}
+
+.df-ending-badge.is-bad.is-current {
+  border-color: #c9705f;
+  color: #f1c2b6;
+  box-shadow: 0 0 14px rgba(158, 45, 45, 0.35);
+}
+
+/* 矮视口（笔记本 720p 等）：收紧结局卡的纵向节奏，使标题 / 结算 / 图鉴 / 按钮一屏可见 */
+@media (max-height: 760px) {
+  .df-title-screen {
+    padding: 1rem;
+  }
+
+  .df-title-content {
+    padding: 1.6rem 2.2rem;
+  }
+
+  .df-crest {
+    width: 40px;
+    height: 40px;
+    margin-bottom: 0.7rem;
+  }
+
+  .df-main-title {
+    margin: 0.5rem 0 0.7rem;
+    font-size: clamp(1.6rem, 3.2vw, 2.1rem);
+  }
+
+  .df-title-tagline {
+    margin-bottom: 1.1rem;
+    font-size: 0.9rem;
+    line-height: 1.65;
+  }
+
+  .df-ending-next {
+    margin: -0.5rem auto 1.1rem;
+  }
+
+  .df-ending-stats {
+    margin-bottom: 1rem;
+  }
+
+  .df-stat-box {
+    padding: 0.6rem 0.9rem;
+  }
+
+  .df-ending-relics {
+    margin: 0.9rem 0 1.2rem;
+  }
+
+  .df-brass-btn-lg {
+    padding: 0.72rem 1.6rem;
+  }
+}
+
 .df-ending-relics {
   display: flex;
   flex-wrap: wrap;
   justify-content: center;
   gap: 0.5rem;
-  margin-bottom: 1.8rem;
+  margin: 1.1rem 0 1.8rem;
 }
 
 /* ===== 3D Stage & Hotspots ===== */
@@ -512,9 +631,9 @@ body,
 
 .df-choice-btn {
   display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 1rem;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 0.42rem;
   width: 100%;
   padding: 0.95rem 1.2rem;
   border: 1px solid var(--df-brass-dim);
@@ -527,23 +646,117 @@ body,
   transition: all 0.2s ease;
 }
 
-.df-choice-btn:hover:not(:disabled) {
+.df-choice-btn:hover:not(.is-locked) {
   border-color: var(--df-brass-bright);
   background: rgba(184, 148, 84, 0.18);
 }
 
-.df-choice-btn.is-disabled {
-  opacity: 0.48;
+.df-choice-main {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.8rem;
+}
+
+.df-choice-text {
+  min-width: 0;
+}
+
+/* 锁定态：置灰加锁并直接给出锁定原因；不使用 disabled，点击仍透传给 StoryEngine 触发通知 */
+.df-choice-btn.is-locked {
+  border-color: rgba(150, 156, 170, 0.28);
+  background: rgba(16, 16, 20, 0.7);
+  color: rgba(229, 222, 201, 0.5);
   cursor: not-allowed;
+}
+
+.df-choice-btn.is-locked:hover {
+  border-color: rgba(196, 200, 210, 0.45);
 }
 
 .df-choice-req {
   display: inline-flex;
-  align-items: center;
-  gap: 0.3rem;
-  font-size: 0.74rem;
+  align-items: flex-start;
+  gap: 0.36rem;
+  font-size: 0.76rem;
+  line-height: 1.5;
   color: #d69889;
+}
+
+.df-choice-req svg {
+  flex-shrink: 0;
+  margin-top: 0.2rem;
+}
+
+/* 隐藏抉择（带 requiredTruth 且已解锁）：暗金微光边框 + 「隐藏抉择」徽章 */
+.df-choice-btn.is-hidden-choice {
+  border-color: rgba(230, 197, 122, 0.85);
+  background: linear-gradient(
+    180deg,
+    rgba(62, 44, 16, 0.72) 0%,
+    rgba(24, 18, 10, 0.82) 100%
+  );
+  box-shadow:
+    inset 0 0 18px rgba(230, 197, 122, 0.12),
+    0 0 16px rgba(212, 165, 74, 0.24);
+  animation: df-hidden-glow 2.8s ease-in-out infinite;
+}
+
+.df-choice-btn.is-hidden-choice:hover {
+  border-color: #fff1c4;
+  background: linear-gradient(
+    180deg,
+    rgba(84, 60, 22, 0.8) 0%,
+    rgba(32, 24, 12, 0.86) 100%
+  );
+}
+
+.df-choice-hidden-tag {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.28rem;
+  padding: 0.14rem 0.5rem;
+  border: 1px solid rgba(255, 240, 196, 0.8);
+  border-radius: 999px;
+  background: linear-gradient(180deg, #f6dc98 0%, #c79a45 100%);
+  color: #1a1206;
+  font-size: 0.64rem;
+  font-weight: 700;
+  letter-spacing: 0.12em;
   white-space: nowrap;
+  box-shadow: 0 0 12px rgba(230, 197, 122, 0.55);
+}
+
+@keyframes df-hidden-glow {
+  0%,
+  100% {
+    box-shadow:
+      inset 0 0 18px rgba(230, 197, 122, 0.1),
+      0 0 12px rgba(212, 165, 74, 0.18);
+  }
+  50% {
+    box-shadow:
+      inset 0 0 22px rgba(230, 197, 122, 0.2),
+      0 0 26px rgba(212, 165, 74, 0.42);
+  }
+}
+
+/* 锁定抉择被点击后的就地提示：锚在抉择面板下方，不挤压选项列表。
+   抉择层带 backdrop-filter，会成为 fixed 子元素的包含块；用复合选择器压过 `.df-toast` 的 top（含窄屏媒体查询）。 */
+.df-toast.df-choice-toast {
+  top: auto;
+  bottom: calc(2.2rem + env(safe-area-inset-bottom, 0px));
+  max-width: min(520px, 88vw);
+  border-color: rgba(150, 156, 170, 0.5);
+  color: #e3c2b8;
+  z-index: 1;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .df-choice-btn.is-hidden-choice {
+    animation: none;
+  }
 }
 
 /* ===== Dark Fantasy HUD ===== */
@@ -608,43 +821,153 @@ body,
   gap: 0.55rem;
 }
 
-.df-sanity-gauge {
+/* ===== 顶部状态区：真相碎片 / 立场倾向 / 灯火 ===== */
+
+.df-vow-readout {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.85rem;
+  padding: 0.42rem 0.9rem;
+  font-size: 0.76rem;
+}
+
+.df-vow-cell {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.42rem;
+  white-space: nowrap;
+}
+
+.df-vow-label {
+  color: var(--df-parchment-muted);
+  letter-spacing: 0.12em;
+}
+
+.df-vow-value {
+  font-weight: 600;
+  color: var(--df-brass-bright);
+  letter-spacing: 0.04em;
+}
+
+/* 立场倾向：守封偏冷钢蓝，均衡为羊皮纸色，救人偏暖琥珀 */
+.df-vow-value.is-seal {
+  color: #a9bdd8;
+}
+
+.df-vow-value.is-balanced {
+  color: var(--df-parchment);
+}
+
+.df-vow-value.is-rescue {
+  color: #f0a85a;
+}
+
+.df-vow-divider {
+  width: 1px;
+  height: 0.9rem;
+  background: var(--df-brass-dim);
+}
+
+.df-vow-pips {
+  display: inline-flex;
+  gap: 0.22rem;
+}
+
+.df-vow-pips i {
+  width: 6px;
+  height: 6px;
+  border: 1px solid rgba(230, 197, 122, 0.5);
+  transform: rotate(45deg);
+  transition: background 0.3s ease, box-shadow 0.3s ease;
+}
+
+.df-vow-pips i.is-lit {
+  background: var(--df-brass-bright);
+  box-shadow: 0 0 6px rgba(230, 197, 122, 0.7);
+}
+
+/* 灯火读数：暗金 → 暖琥珀的火焰渐变；灯火 ≤ 50 转深余烬色，≤ 25 转暗红并轻微摇曳 */
+.df-flame-gauge {
   min-width: 170px;
   padding: 0.58rem 0.9rem;
 }
 
-.df-sanity-label {
+.df-flame-label {
   display: flex;
   align-items: center;
   gap: 0.4rem;
   font-size: 0.74rem;
   color: var(--df-parchment-muted);
   margin-bottom: 0.4rem;
+  white-space: nowrap;
 }
 
-.df-sanity-label strong {
+.df-flame-label svg {
+  color: var(--df-ember);
+}
+
+.df-flame-label strong {
   margin-left: auto;
   color: var(--df-parchment);
 }
 
-.df-sanity-bar {
+.df-flame-bar {
   height: 5px;
   background: rgba(255, 255, 255, 0.08);
   overflow: hidden;
 }
 
-.df-sanity-fill {
+.df-flame-fill {
   height: 100%;
-  background: linear-gradient(90deg, #8b6a38, #e6c57a);
+  background: linear-gradient(90deg, #8a5a22 0%, #d9933f 60%, #f3c476 100%);
+  box-shadow: 0 0 8px rgba(240, 160, 70, 0.55);
   transition: width 0.35s ease;
 }
 
-.df-sanity-gauge.is-unsteady .df-sanity-fill {
-  background: linear-gradient(90deg, #9b4b26, #e69b4c);
+.df-flame-gauge.is-dimming .df-flame-fill {
+  background: linear-gradient(90deg, #6b2f12 0%, #c4622a 100%);
 }
 
-.df-sanity-gauge.is-critical .df-sanity-fill {
-  background: linear-gradient(90deg, #6e151f, #d93848);
+.df-flame-gauge.is-critical .df-flame-fill {
+  background: linear-gradient(90deg, #57101a 0%, #c8323c 100%);
+  animation: df-flame-flicker 1.1s ease-in-out infinite alternate;
+}
+
+@keyframes df-flame-flicker {
+  from {
+    opacity: 0.72;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+/* 灯火将熄的压迫感：冷暗晕影自屏幕边缘浮现（由 FlameVignette 驱动 opacity，0.9s 柔和渐入） */
+.df-flame-vignette {
+  position: fixed;
+  inset: 0;
+  /* 高于视频舞台 / 热点 / 遮幅 / 字幕 / 抉择层，低于 HUD（20）与行装抽屉（28） */
+  z-index: 19;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 0.9s ease;
+  background: radial-gradient(
+    ellipse 74% 70% at 50% 50%,
+    transparent 40%,
+    rgba(3, 6, 13, 0.5) 76%,
+    rgba(1, 3, 9, 0.94) 100%
+  );
+  box-shadow: inset 0 0 170px rgba(10, 22, 46, 0.8);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .df-flame-vignette {
+    transition: none;
+  }
+
+  .df-flame-gauge.is-critical .df-flame-fill {
+    animation: none;
+  }
 }
 
 .df-etched-icon-btn {
@@ -852,6 +1175,44 @@ body,
   line-height: 1.7;
 }
 
+/* ★ 暗纹线索：暗金铭文卡片，置于文案区首位，一眼聚焦 */
+.df-clue-card {
+  position: relative;
+  padding: 0.8rem 1rem 0.9rem;
+  border: 1px solid rgba(230, 197, 122, 0.66);
+  background: linear-gradient(
+    180deg,
+    rgba(64, 46, 17, 0.56) 0%,
+    rgba(24, 17, 8, 0.66) 100%
+  );
+  box-shadow:
+    inset 0 0 0 1px rgba(230, 197, 122, 0.08),
+    0 0 22px rgba(212, 165, 74, 0.16);
+}
+
+.df-clue-card-tag {
+  margin-bottom: 0.42rem;
+  font-size: 0.7rem;
+  font-weight: 700;
+  letter-spacing: 0.22em;
+  color: var(--df-brass-bright);
+  text-shadow: 0 0 12px rgba(230, 197, 122, 0.45);
+}
+
+.df-clue-card-text {
+  margin: 0;
+  font-size: 0.92rem;
+  line-height: 1.75;
+  color: #f6ecd0;
+}
+
+/* 「」内的铭文 / 低语：提亮为暗金 */
+.df-clue-card-text mark {
+  background: none;
+  color: #ffd98a;
+  text-shadow: 0 0 12px rgba(230, 197, 122, 0.5);
+}
+
 .df-hint-mobile {
   display: none;
 }
@@ -918,10 +1279,20 @@ body,
     gap: 0.45rem;
   }
 
-  .df-sanity-gauge {
+  .df-flame-gauge {
     flex: 1;
     min-width: 0;
     padding: 0.48rem 0.75rem;
+  }
+
+  .df-vow-readout {
+    justify-content: space-between;
+    padding: 0.38rem 0.75rem;
+  }
+
+  /* 窄屏读数条留给图标按钮的空间有限：隐去英文副标，保持「灯火 40/100」单行 */
+  .df-flame-label-en {
+    display: none;
   }
 
   .df-etched-icon-btn {
@@ -980,7 +1351,7 @@ body,
   }
 
   .df-toast {
-    /* 窄屏顶部 HUD 纵向堆叠：toast 落在目标卡与理智条下方的黑边里，不遮挡目标描述 */
+    /* 窄屏顶部 HUD 纵向堆叠：toast 落在目标卡与状态读数下方的黑边里，不遮挡目标描述 */
     top: calc(15.8rem + env(safe-area-inset-top, 0px));
     max-width: 88vw;
     text-align: center;
@@ -1141,8 +1512,31 @@ body,
   color: #160e02;
 }
 
+/* 已查明态：once 热点已触发或圣物已持有 —— 低调、不浮动、不抢主线高亮，但仍可点击复看 3D 检视 / 重读 OS */
 .df-spatial-marker.is-collected {
-  opacity: 0.75;
+  border-color: rgba(184, 148, 84, 0.34);
+  background: rgba(12, 12, 16, 0.78);
+  color: rgba(229, 222, 201, 0.74);
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.55);
+  animation: none;
+}
+
+.df-spatial-marker.is-collected .df-spatial-badge {
+  background: rgba(184, 148, 84, 0.62);
+  color: #14100a;
+  box-shadow: none;
+}
+
+.df-spatial-marker.is-collected:hover,
+.df-spatial-marker.is-collected.is-focused {
+  transform: translate(-50%, -54%) scale(1.03);
+  border-color: rgba(230, 197, 122, 0.7);
+  color: var(--df-parchment);
+  box-shadow: 0 0 14px rgba(212, 165, 74, 0.3);
+}
+
+.df-spatial-hint.is-done {
+  color: rgba(230, 197, 122, 0.82);
 }
 
 /* ===== 主线阶梯引导：锁定态 / 唯一主线呼吸高亮 ===== */
@@ -1291,7 +1685,7 @@ body,
   }
 }
 
-/* ===== GTA-style Mission Card, Currency/Stars & Radar Minimap ===== */
+/* ===== Mission Objective Card ===== */
 
 .df-hud-top-left {
   display: flex;
@@ -1363,49 +1757,6 @@ body,
   gap: 0.48rem;
 }
 
-.df-gta-status {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-end;
-  gap: 0.2rem;
-  text-shadow: 0 2px 8px rgba(0, 0, 0, 0.95);
-}
-
-.df-currency-readout {
-  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-  font-size: 1.18rem;
-  font-weight: 800;
-  letter-spacing: 0.06em;
-  color: #ffffff;
-  -webkit-text-stroke: 0.6px rgba(0, 0, 0, 0.85);
-}
-
-.df-wanted-stars {
-  display: inline-flex;
-  gap: 0.18rem;
-  color: rgba(255, 255, 255, 0.38);
-}
-
-.df-wanted-stars svg.is-lit {
-  color: #ffffff;
-  filter: drop-shadow(0 0 6px rgba(255, 255, 255, 0.55));
-}
-
-.df-wanted-stars.is-high svg.is-lit {
-  color: #ef4444;
-  filter: drop-shadow(0 0 8px rgba(239, 68, 68, 0.85));
-  animation: df-wanted-pulse 0.85s ease-in-out infinite alternate;
-}
-
-@keyframes df-wanted-pulse {
-  from {
-    opacity: 0.65;
-  }
-  to {
-    opacity: 1;
-  }
-}
-
 .df-etched-icon-btn.is-active {
   border-color: var(--df-brass-bright);
   color: var(--df-brass-bright);
@@ -1416,62 +1767,6 @@ body,
   display: flex;
   align-items: flex-end;
   gap: 0.9rem;
-}
-
-.df-radar-wrap {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 0.35rem;
-  flex-shrink: 0;
-}
-
-.df-radar-circle {
-  position: relative;
-  width: 96px;
-  height: 96px;
-  border-radius: 50%;
-  border: 2.5px solid rgba(255, 255, 255, 0.68);
-  overflow: hidden;
-  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.75);
-}
-
-.df-radar-svg {
-  width: 100%;
-  height: 100%;
-  display: block;
-}
-
-.df-radar-north {
-  position: absolute;
-  top: 4px;
-  left: 50%;
-  transform: translateX(-50%);
-  font-size: 0.6rem;
-  font-weight: 800;
-  color: #fff;
-  background: rgba(0, 0, 0, 0.72);
-  padding: 0 0.22rem;
-  border-radius: 2px;
-}
-
-.df-radar-bars {
-  width: 96px;
-  display: grid;
-  grid-template-columns: 1.5fr 1fr 0.9fr;
-  gap: 3px;
-}
-
-.df-rbar {
-  height: 5px;
-  background: rgba(0, 0, 0, 0.7);
-  overflow: hidden;
-}
-
-.df-rbar > span {
-  display: block;
-  height: 100%;
-  transition: width 0.3s ease;
 }
 
 /* ===== GTA6-style Translucent Wardrobe Drawer ===== */
@@ -1688,24 +1983,9 @@ body,
     width: 100%;
     align-items: stretch;
   }
-  .df-gta-status {
-    flex-direction: row;
-    align-items: center;
-    justify-content: space-between;
-  }
-  .df-currency-readout {
-    font-size: 0.96rem;
-  }
   .df-hud-bottom-left {
     width: 100%;
     gap: 0.55rem;
-  }
-  .df-radar-circle {
-    width: 66px;
-    height: 66px;
-  }
-  .df-radar-bars {
-    width: 66px;
   }
   .df-spatial-marker {
     padding: 0.28rem 0.58rem 0.28rem 0.3rem;
@@ -2727,7 +3007,6 @@ body,
   user-select: none;
   transform-origin: 50% 50%;
   transform: scale(var(--df-bridge-from, 1));
-  filter: blur(var(--df-bridge-blur, 0px));
 }
 
 /* 过场：与 `.df-video-element` 一致的全屏 cover 几何 */
@@ -2744,23 +3023,8 @@ body,
   object-fit: cover;
 }
 
-/* 首帧就绪后 0.65s 柔和电影叠化：opacity 1 → 0 + 轻微 scale（普通切镜 1 → 1.03，推镜切出 1.15 → 1.19） */
-.df-bridge-frame.is-dissolving {
-  animation: df-bridge-dissolve 0.65s cubic-bezier(0.4, 0, 0.2, 1) forwards;
-}
-
-@keyframes df-bridge-dissolve {
-  0% {
-    opacity: 1;
-    transform: scale(var(--df-bridge-from, 1));
-    filter: blur(var(--df-bridge-blur, 0px));
-  }
-  100% {
-    opacity: 0;
-    transform: scale(var(--df-bridge-to, 1.03));
-    filter: blur(0px);
-  }
-}
+/* 首帧就绪后的 0.65s 电影叠化（opacity 1 → 0 + 轻微 scale）由 App 以 Web Animations 驱动，
+   只走 opacity / transform 两个合成器属性；此处不再保留带 filter: blur() 的 CSS 关键帧。 */
 
 /* ===== Persistent Cross-Cut Foreground Atmosphere (rain · ash · mist) ===== */
 

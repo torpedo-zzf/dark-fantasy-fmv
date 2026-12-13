@@ -18,6 +18,14 @@ const LEGACY_OUTFIT_IDS = new Map([
   ['ash_regalia', 'outfit_02_regalia'],
   ['travel_cloak', 'outfit_03_mantle'],
 ]);
+const LEGACY_NODE_IDS: Record<string, string> = {
+  node_02c_sword_pull_intercept: 'node_02c_sword_touch_intercept',
+  node_02d_priest_secret_truth: 'node_02d_secret_truth_1',
+  node_03_secret_door_video: 'node_03a_pull_sword',
+  node_04_below_ending: 'node_04a_sister_hook',
+  node_04b_abyss_hook: 'node_04a_sister_hook',
+  node_05_retreat_ending: 'node_04b_fourteen_badge',
+};
 // JSON imports widen node types and three-coordinate positions to strings and arrays.
 const graph = storyGraph as unknown as StoryGraph;
 
@@ -30,8 +38,14 @@ interface StoryStore {
   visitedNodes: string[];
   inventory: string[];
   sanity: number;
+  flame: number;
+  truth: number;
+  stance: number;
+  route: 'A' | 'B' | 'C' | null;
+  /** Hotspot IDs are globally unique across the graph. */
+  triggeredHotspots: string[];
   maxSanity: number;
-  flags: Record<string, boolean>;
+  flags: Record<string, boolean | string>;
   wantedLevel: number;
   currency: number;
   activeMission: { title: string; objective: string } | null;
@@ -64,6 +78,7 @@ interface StoryStore {
   onVideoProgress(progress01: number): void;
   onVideoEnded(lastFrameDataUrl?: string | null): void;
   selectVideoChoice(choiceId: string): void;
+  chooseOption(choiceId: string): void;
   completeTransition(): void;
   interactHotspot(hotspotId: string): void;
   interactVideoHotspot(hotspotId: string): void;
@@ -90,8 +105,13 @@ function newProgress(currentNodeId: string) {
     visitedNodes: [currentNodeId],
     inventory: [] as string[],
     sanity: MAX_SANITY,
+    flame: MAX_SANITY,
+    truth: 0,
+    stance: 0,
+    route: null,
+    triggeredHotspots: [] as string[],
     maxSanity: MAX_SANITY,
-    flags: {} as Record<string, boolean>,
+    flags: {} as Record<string, boolean | string>,
     wantedLevel: DEFAULT_WANTED_LEVEL,
     currency: DEFAULT_CURRENCY,
     activeMission: null,
@@ -104,8 +124,46 @@ function getNode(graph: StoryGraph, nodeId: string): StoryNode | undefined {
   return Object.hasOwn(graph.nodes, nodeId) ? graph.nodes[nodeId] : undefined;
 }
 
-function clampSanity(sanity: number, maxSanity: number): number {
-  return Math.min(maxSanity, Math.max(0, sanity));
+function clampStat(value: unknown, min: number, max: number, fallback: number): number {
+  return typeof value === 'number' && Number.isFinite(value)
+    ? Math.min(max, Math.max(min, value)) : fallback;
+}
+
+/** Legacy sanity deltas and v3 flame deltas both affect the same resource. */
+function flameUpdate(state: StoryStore, delta: number, phase = state.phase) {
+  const flame = clampStat(state.flame + delta, 0, MAX_SANITY, state.flame);
+  return {
+    flame,
+    sanity: flame,
+    ...(flame <= 0 && phase !== 'title' && {
+      phase: 'ending' as const,
+      flags: { ...state.flags, flame_extinguished: true },
+      inspectingItemId: null,
+      pendingAfterInspectNode: null,
+      wardrobeOpen: false,
+    }),
+  };
+}
+
+function isRoute(route: unknown): route is 'A' | 'B' | 'C' {
+  return route === 'A' || route === 'B' || route === 'C';
+}
+
+function migrateNodeId(graph: StoryGraph, nodeId: string): string {
+  return getNode(graph, nodeId) ? nodeId : LEGACY_NODE_IDS[nodeId] ?? nodeId;
+}
+
+function requirementHint(
+  state: StoryStore,
+  requirement: { requiredItem?: string; minSanity?: number; requiredTruth?: number; requiredFlag?: string },
+): string | null {
+  if (requirement.requiredItem && !state.inventory.includes(requirement.requiredItem)) {
+    return `需要 ${state.getItemInfo(requirement.requiredItem)?.name ?? requirement.requiredItem}`;
+  }
+  if (requirement.minSanity !== undefined && state.sanity < requirement.minSanity) return '灯火不足，无法继续。';
+  if (requirement.requiredTruth !== undefined && state.truth < requirement.requiredTruth) return '真相碎片不足，请继续调查。';
+  if (requirement.requiredFlag && !state.flags[requirement.requiredFlag]) return '尚未发现关键线索，请继续调查。';
+  return null;
 }
 
 function clampWantedLevel(level: number): number {
@@ -177,6 +235,9 @@ function readSave(graph: StoryGraph, key = SAVE_KEY): SaveState | null {
     const raw = platformBridge.readStorage(key);
     if (!raw) return null;
     const save: Partial<SaveState> | null = JSON.parse(raw);
+    if (save && typeof save.currentNodeId === 'string') {
+      save.currentNodeId = migrateNodeId(graph, save.currentNodeId);
+    }
     if (
       !save || typeof save.currentNodeId !== 'string' || !getNode(graph, save.currentNodeId) ||
       (save.visitedNodes !== undefined && (!Array.isArray(save.visitedNodes) ||
@@ -185,10 +246,15 @@ function readSave(graph: StoryGraph, key = SAVE_KEY): SaveState | null {
       typeof save.sanity !== 'number' || !Number.isFinite(save.sanity) ||
       typeof save.maxSanity !== 'number' || !Number.isFinite(save.maxSanity) || save.maxSanity <= 0 ||
       !save.flags || typeof save.flags !== 'object' || Array.isArray(save.flags) ||
-      !Object.values(save.flags).every((flag) => typeof flag === 'boolean') ||
+      !Object.values(save.flags).every((flag) => typeof flag === 'boolean' || typeof flag === 'string') ||
+      (save.triggeredHotspots !== undefined && (!Array.isArray(save.triggeredHotspots) ||
+        !save.triggeredHotspots.every((id) => typeof id === 'string'))) ||
       typeof save.timestamp !== 'number' || !Number.isFinite(save.timestamp)
     ) return null;
-    save.visitedNodes = [...new Set([...(save.visitedNodes ?? []), save.currentNodeId])];
+    save.visitedNodes = [...new Set([
+      ...(save.visitedNodes ?? []).map((id) => migrateNodeId(graph, id)).filter((id) => getNode(graph, id)),
+      save.currentNodeId,
+    ])];
     return save as SaveState;
   } catch {
     return null;
@@ -196,8 +262,9 @@ function readSave(graph: StoryGraph, key = SAVE_KEY): SaveState | null {
 }
 
 function restoreProgress(graph: StoryGraph, save: SaveState, node: StoryNode) {
-  const { currentNodeId, visitedNodes, inventory, sanity, flags, wantedLevel, currency } = save;
-  const maxSanity = Math.min(save.maxSanity, MAX_SANITY);
+  const { currentNodeId, visitedNodes, inventory, sanity, wantedLevel, currency } = save;
+  const flame = clampStat(save.flame, 0, MAX_SANITY, clampStat(sanity, 0, MAX_SANITY, MAX_SANITY));
+  const flags: SaveState['flags'] = { ...save.flags, ...(flame <= 0 && { flame_extinguished: true }) };
   const defaultWantedLevel = node.type === 'interactive_video'
     ? node.wantedLevel ?? DEFAULT_WANTED_LEVEL
     : DEFAULT_WANTED_LEVEL;
@@ -212,8 +279,13 @@ function restoreProgress(graph: StoryGraph, save: SaveState, node: StoryNode) {
     currentNodeId,
     visitedNodes,
     inventory,
-    sanity: clampSanity(sanity, maxSanity),
-    maxSanity,
+    sanity: flame,
+    flame,
+    maxSanity: MAX_SANITY,
+    truth: clampStat(save.truth, 0, 10, 0),
+    stance: clampStat(save.stance, -3, 3, 0),
+    route: save.route === null ? null : isRoute(save.route) ? save.route : isRoute(flags.route) ? flags.route : null,
+    triggeredHotspots: [...new Set(save.triggeredHotspots ?? [])],
     flags,
     wantedLevel: clampWantedLevel(typeof wantedLevel === 'number' && Number.isFinite(wantedLevel)
       ? wantedLevel
@@ -222,16 +294,18 @@ function restoreProgress(graph: StoryGraph, save: SaveState, node: StoryNode) {
     activeMission,
     activeOutfitId,
     missionBanner: null,
-    phase: node.type,
+    phase: flame <= 0 ? 'ending' as const : node.type,
     notification: null,
   };
 }
 
 function writeSave(key: string, state: StoryStore): boolean {
-  const { currentNodeId, visitedNodes, inventory, sanity, maxSanity, flags, wantedLevel, currency, activeOutfitId } = state;
+  const { currentNodeId, visitedNodes, inventory, sanity, maxSanity, flags, wantedLevel, currency, activeOutfitId,
+    flame, truth, stance, route, triggeredHotspots } = state;
   const save: SaveState = {
     currentNodeId, visitedNodes, inventory, sanity, maxSanity, flags,
     wantedLevel, currency, activeOutfitId, timestamp: Date.now(),
+    flame, truth, stance, route, triggeredHotspots,
   };
   const raw = JSON.stringify(save);
   platformBridge.writeStorage(key, raw);
@@ -289,7 +363,11 @@ export const useStoryStore = create<StoryStore>((set, get) => ({
 
   resetSave() {
     platformBridge.removeStorage(SAVE_KEY);
-    set({ hasSave: false });
+    set({
+      ...newProgress(get().graph.initialNode), ...resetSceneState,
+      phase: 'title', hasSave: false, notification: null,
+      nodeEntryVersion: get().nodeEntryVersion + 1,
+    });
   },
 
   saveToSlot(slotId) {
@@ -319,7 +397,7 @@ export const useStoryStore = create<StoryStore>((set, get) => ({
       return save && {
         slotId: id, label, nodeId: save.currentNodeId,
         nodeTitle: graph.nodes[save.currentNodeId].title,
-        sanity: clampSanity(save.sanity, Math.min(save.maxSanity, MAX_SANITY)),
+        sanity: clampStat(save.flame, 0, MAX_SANITY, clampStat(save.sanity, 0, MAX_SANITY, MAX_SANITY)),
         inventoryCount: save.inventory.length, savedAt: save.timestamp,
       };
     });
@@ -356,7 +434,7 @@ export const useStoryStore = create<StoryStore>((set, get) => ({
 
   goToNode(nodeId, opts) {
     const {
-      graph, visitedNodes, sanity, maxSanity, wantedLevel, currency, missionBanner,
+      graph, visitedNodes, wantedLevel, currency, missionBanner,
       activeOutfitId: previousOutfitId, saveGame,
     } = get();
     const node = getNode(graph, nodeId);
@@ -368,7 +446,6 @@ export const useStoryStore = create<StoryStore>((set, get) => ({
       currentNodeId: nodeId,
       nodeEntryVersion: get().nodeEntryVersion + 1,
       visitedNodes: visitedNodes.includes(nodeId) ? visitedNodes : [...visitedNodes, nodeId],
-      sanity: clampSanity(sanity + (node.type === 'video' ? node.sanityDelta ?? 0 : 0), maxSanity),
       ...getArrivalStats(node, wantedLevel, currency),
       activeMission,
       activeOutfitId,
@@ -376,6 +453,7 @@ export const useStoryStore = create<StoryStore>((set, get) => ({
       notification: null,
       phase: opts?.useDissolve && node.type === 'explore_3d' ? 'transition' : node.type,
       lastVideoFrameDataUrl: opts?.captureFrame ?? null,
+      ...flameUpdate(get(), node.type === 'video' ? node.sanityDelta ?? 0 : 0, node.type),
     });
     saveGame();
   },
@@ -401,17 +479,35 @@ export const useStoryStore = create<StoryStore>((set, get) => ({
   },
 
   selectVideoChoice(choiceId) {
-    const { phase, graph, inventory, sanity, maxSanity, lastVideoFrameDataUrl, getCurrentNode, goToNode } = get();
+    get().chooseOption(choiceId);
+  },
+
+  chooseOption(choiceId) {
+    const state = get();
+    const { phase, graph, inventory, stance, flags, lastVideoFrameDataUrl, getCurrentNode, goToNode, saveGame } = state;
     const node = getCurrentNode();
     if (phase !== 'video' || node?.type !== 'video') return;
     const choice = node.choices?.find(({ id }) => id === choiceId);
     if (!choice) return;
     const nextNode = getNode(graph, choice.nextNode);
-    if (!nextNode || (choice.requiredItem && !inventory.includes(choice.requiredItem)) ||
-      (choice.minSanity !== undefined && sanity < choice.minSanity)) return;
-    if (choice.sanityDelta !== undefined) {
-      set({ sanity: clampSanity(sanity + choice.sanityDelta, maxSanity) });
+    const hint = requirementHint(state, choice);
+    if (hint) {
+      set({ notification: choice.lockedHint ?? hint });
+      return;
     }
+    if (!nextNode) return;
+    const nextFlags = { ...flags, ...(choice.setFlag && { [choice.setFlag]: true }) };
+    const grantedInventory = choice.grantItem && !inventory.includes(choice.grantItem)
+      ? [...inventory, choice.grantItem] : inventory;
+    set({
+      inventory: grantedInventory.filter((id) => id !== choice.removeItem),
+      stance: clampStat(stance + (choice.stanceDelta ?? 0), -3, 3, stance),
+      flags: nextFlags,
+      ...(choice.setRoute && { route: choice.setRoute }),
+      ...flameUpdate({ ...state, flags: nextFlags }, (choice.flameDelta ?? 0) + (choice.sanityDelta ?? 0)),
+      notification: null,
+    });
+    if (get().phase === 'ending') { saveGame(); return; }
     goToNode(choice.nextNode, { captureFrame: lastVideoFrameDataUrl, useDissolve: nextNode.type === 'explore_3d' });
   },
 
@@ -420,7 +516,7 @@ export const useStoryStore = create<StoryStore>((set, get) => ({
   },
 
   interactHotspot(hotspotId) {
-    const { graph, phase, inventory, sanity, maxSanity, getCurrentNode, getItemInfo, goToNode, saveGame } = get();
+    const { graph, phase, inventory, getCurrentNode, getItemInfo, goToNode, saveGame } = get();
     const node = getCurrentNode();
     if (phase !== 'explore_3d' || node?.type !== 'explore_3d') return;
     const hotspot = node.hotspots.find(({ id }) => id === hotspotId);
@@ -434,56 +530,71 @@ export const useStoryStore = create<StoryStore>((set, get) => ({
 
     const acquired = grantItem && !inventory.includes(grantItem) ? grantItem : undefined;
     set({
-      sanity: clampSanity(sanity + (sanityDelta ?? 0), maxSanity),
       ...(acquired && {
         inventory: [...inventory, acquired],
         notification: `获得 ${getItemInfo(acquired)?.name ?? acquired}`,
       }),
       ...(!nextNode && grantItem && { inspectingItemId: grantItem }),
+      ...flameUpdate(get(), sanityDelta ?? 0),
     });
-    if (nextNode) goToNode(nextNode);
+    if (get().phase === 'ending') saveGame();
+    else if (nextNode) goToNode(nextNode);
     else saveGame();
   },
 
   interactVideoHotspot(hotspotId) {
+    const state = get();
     const {
-      graph, phase, inventory, visitedNodes, sanity, maxSanity, wantedLevel, currency,
+      graph, phase, inventory, visitedNodes, truth, stance, flags, triggeredHotspots, wantedLevel, currency,
       getCurrentNode, getItemInfo, goToNode, saveGame,
-    } = get();
+    } = state;
     const node = getCurrentNode();
     if (phase !== 'interactive_video' || node?.type !== 'interactive_video') return;
     const hotspot = node.hotspots.find(({ id }) => id === hotspotId);
     if (!hotspot) return;
-    const { requiredItem, grantItem, inspectItem, sanityDelta, wantedDelta, currencyDelta, openWardrobe, completeMission } = hotspot;
+    const { grantItem, inspectItem, openWardrobe, completeMission } = hotspot;
     const nextNode = inspectItem ? undefined : hotspot.nextNode;
     const inspectingItemId = inspectItem ?? (nextNode ? undefined : grantItem);
-    if (requiredItem && !inventory.includes(requiredItem)) {
-      set({ notification: hotspot.lockedHint ?? `需要 ${getItemInfo(requiredItem)?.name ?? requiredItem}` });
+    const hint = requirementHint(state, hotspot);
+    if (hint) {
+      set({ notification: hotspot.lockedHint ?? hint });
       return;
     }
     if (nextNode && !getNode(graph, nextNode)) return;
 
-    const acquired = grantItem && !inventory.includes(grantItem) ? grantItem : undefined;
+    const alreadyTriggered = triggeredHotspots.includes(hotspot.id);
+    const applyEffects = !hotspot.once || !alreadyTriggered;
+    const acquired = applyEffects && grantItem && !inventory.includes(grantItem) ? grantItem : undefined;
+    const grantedInventory = acquired ? [...inventory, acquired] : inventory;
+    const nextFlags = { ...flags, ...(applyEffects && hotspot.setFlag && { [hotspot.setFlag]: true }) };
     const afterInspectNode = hotspot.afterInspectNode;
     const pendingAfterInspectNode = inspectingItemId && afterInspectNode &&
       !visitedNodes.includes(afterInspectNode) && getNode(graph, afterInspectNode) ? afterInspectNode : null;
     set({
-      ...((!grantItem || acquired) && {
-        sanity: clampSanity(sanity + (sanityDelta ?? 0), maxSanity),
-        wantedLevel: clampWantedLevel(wantedLevel + (wantedDelta ?? 0)),
-        currency: currency + (currencyDelta ?? 0),
+      triggeredHotspots: alreadyTriggered ? triggeredHotspots : [...triggeredHotspots, hotspot.id],
+      ...(applyEffects && {
+        truth: clampStat(truth + (hotspot.truthDelta ?? 0), 0, 10, truth),
+        stance: clampStat(stance + (hotspot.stanceDelta ?? 0), -3, 3, stance),
+        inventory: grantedInventory.filter((id) => id !== hotspot.removeItem),
+        flags: nextFlags,
+        wantedLevel: clampWantedLevel(wantedLevel + (hotspot.wantedDelta ?? 0)),
+        currency: currency + (hotspot.currencyDelta ?? 0),
       }),
       ...(acquired && {
-        inventory: [...inventory, acquired],
         notification: `获得 ${getItemInfo(acquired)?.name ?? acquired}`,
       }),
+      ...((applyEffects || (!nextNode && !inspectItem)) && hotspot.osText && { notification: hotspot.osText }),
       ...(inspectingItemId && { inspectingItemId, pendingAfterInspectNode }),
       ...(openWardrobe && { wardrobeOpen: true }),
-      ...(completeMission && { activeMission: null, missionBanner: completeMission }),
+      ...(applyEffects && completeMission && { activeMission: null, missionBanner: completeMission }),
+      ...flameUpdate({ ...state, flags: nextFlags }, applyEffects
+        ? (hotspot.flameDelta ?? 0) + (hotspot.sanityDelta ?? 0) : 0),
     });
     platformBridge.hapticFeedback('medium');
-    if (nextNode) goToNode(nextNode);
-    else saveGame();
+    if (get().phase !== 'ending' && nextNode) {
+      goToNode(nextNode);
+      if (applyEffects && hotspot.osText) set({ notification: hotspot.osText });
+    } else saveGame();
   },
 
   selectOutfit(outfitId) {
@@ -519,9 +630,9 @@ export const useStoryStore = create<StoryStore>((set, get) => ({
   },
 
   adjustSanity(delta) {
-    const { phase, sanity, maxSanity, saveGame } = get();
+    const { phase, saveGame } = get();
     if (!Number.isFinite(delta)) return;
-    set({ sanity: clampSanity(sanity + delta, maxSanity) });
+    set(flameUpdate(get(), delta));
     if (phase !== 'title') saveGame();
   },
 

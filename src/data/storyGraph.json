@@ -4,48 +4,52 @@
     "rune_sword": {
       "id": "rune_sword",
       "name": "符文断剑",
-      "description": "断口泛着冷光，剑身的刻痕一路延伸到握柄。",
+      "description": "半截符文断剑钉在祭坛，苍白裂纹延向暗门；剑脊内侧藏着一道颤抖的浅刻。",
       "modelSrc": "/models/tripo_cursed_sword.glb",
-      "lore": "守夜人曾将断剑嵌入祭坛，用来封住通往地底的门。"
+      "lore": "断剑不是武器，而是门闩。三年前，十三号折断它，以自身为锁钉在门后，替妹妹扛下本该接任的灯。",
+      "clueHint": "借提灯冷光可见剑脊内侧一道颤抖的浅刻：「别拔。——十三」"
     },
     "brass_lantern": {
       "id": "brass_lantern",
       "name": "古铜提灯",
       "modelSrc": "/models/brass_lantern.glb",
-      "description": "古铜提灯的灯罩蒙着海盐，火苗在铜缝间吐出幽蓝的舌。",
-      "lore": "守夜人用它照见回廊深处的潮痕，也照见不该上岸的影子。"
+      "description": "圣堂石台上的古铜引魂灯，海盐蒙住灯罩，蓝金火苗固执地偏向暗门。",
+      "lore": "火苗永远指向活跃灯芯所在的方向。三年前熄灭的那盏灯，今夜仍有人替她提着。",
+      "clueHint": "火苗无风自动，始终歪向东北角暗门的方向。"
     },
     "censer_staff": {
       "id": "censer_staff",
       "name": "青铜香炉权杖",
       "modelSrc": "/models/censer_staff.glb",
-      "description": "青铜香炉权杖的杖首垂着香炉，冷灰里仍压着未熄的祷词。",
-      "lore": "香炉曾熏过圣堂最后一夜，杖身却缠着海藻与无名者的指骨。"
+      "description": "青铜权杖顶端悬着香炉，冷灰压住未熄祷词，杖身缠丝下露出细小发白的指骨。",
+      "lore": "大祭司执掌圣堂的权柄。香炉封着历代守夜人的残火，接过它，便要替下一盏灯守夜。",
+      "clueHint": "近看权杖中段，青铜缠丝下赫然绑着一圈细小发白的指骨。"
     },
     "ash_medallion": {
       "id": "ash_medallion",
       "name": "灰烬徽章",
-      "description": "一枚沾满香灰的青铜徽章，背面的凹槽与暗门上的印记吻合。",
+      "description": "一枚藏在祭坛香灰中的青铜徽章，背面刻着「拾叁」，缝隙中的灰仍带微温。",
       "modelSrc": "/models/ash_medallion.glb",
-      "lore": "曾有人靠它穿过暗门，引来圣堂深处的守夜人。"
+      "lore": "守夜人的身份与编号凭证。十三号的名字从名录墙上被凿去，却有人年年为她留下新灰。",
+      "clueHint": "翻转徽章背面刻着「拾叁」，缝隙仍沾着尚未板结的新鲜香灰。"
     }
   },
   "nodes": {
     "node_01_intro_video": {
-      "bgmTrack": "explore",
       "type": "video",
-      "title": "沉没圣堂的守夜人",
+      "title": "暴雨重返",
+      "bgmTrack": "explore",
       "videoSrc": "/videos/intro_opening_cutscene.mp4",
       "subtitles": [
         {
-          "start": 1.5,
-          "end": 4.0,
+          "start": 1.2,
+          "end": 3.8,
           "text": "守夜人：暴雨吞没了旧圣堂的钟声。"
         },
         {
-          "start": 5.5,
-          "end": 9.7,
-          "text": "守夜人：提灯未熄，祭坛上的断剑仍在低语。"
+          "start": 4.8,
+          "end": 8.8,
+          "text": "守夜人：姐姐死在这里三年了。可祭坛的灯，今夜还亮着。"
         }
       ],
       "preloadNext": [
@@ -54,14 +58,13 @@
       "nextNode": "node_02_sanctuary_hub"
     },
     "node_02_sanctuary_hub": {
-      "bgmTrack": "explore",
       "type": "interactive_video",
       "title": "沉没圣堂 · 守夜人广场",
+      "bgmTrack": "explore",
       "missionTitle": "第一章 · 踏入圣堂",
-      "missionObjective": "前往破败祭坛，查探断剑与香灰中的线索",
+      "missionObjective": "取走圣堂引魂灯，在登上祭坛前查清三年前的异样。",
       "videoSrc": "/videos/muse_intro_sanctuary.mp4",
       "loop": true,
-      "wantedLevel": 1,
       "outfits": [
         {
           "id": "outfit_01_cloak",
@@ -90,30 +93,48 @@
       ],
       "hotspots": [
         {
-          "id": "hs_enter_altar_3d",
-          "icon": "pin",
-          "x": 78,
-          "y": 42,
-          "label": "前往破败祭坛，查探断剑与香灰",
-          "nextNode": "node_02_altar_explore",
-          "isPrimary": true
-        },
-        {
-          "id": "hs_wardrobe_mirror",
-          "icon": "wardrobe",
-          "x": 56,
-          "y": 48,
-          "label": "更换守夜人行装",
-          "openWardrobe": true
-        },
-        {
           "id": "hs_inspect_lantern",
+          "label": "取下古铜提灯",
           "icon": "inspect",
-          "x": 38,
-          "y": 72,
-          "label": "360° 检视古铜提灯",
+          "x": 24,
+          "y": 70,
+          "isPrimary": true,
           "grantItem": "brass_lantern",
-          "inspectItem": "brass_lantern"
+          "inspectItem": "brass_lantern",
+          "once": true,
+          "osText": "火苗在往门的方向偏……没有这盏灯，回廊走不过去。"
+        },
+        {
+          "id": "hs_keeper_registry",
+          "label": "守夜人名录墙",
+          "icon": "question",
+          "x": 22,
+          "y": 46,
+          "once": true,
+          "truthDelta": 1,
+          "description": "石壁嵌着十三块青铜名牌，刻着历代守夜人的编号与真名。第十三块名字被硬生生凿空，凹槽里的封蜡却是温热崭新的。",
+          "osText": "十三号。有人凿掉了她的名字，却年年给凹槽上新蜡。"
+        },
+        {
+          "id": "hs_inspect_censer_staff",
+          "label": "检视香炉权杖",
+          "icon": "inspect",
+          "x": 76,
+          "y": 30,
+          "inspectItem": "censer_staff",
+          "once": true,
+          "osText": "大祭司的权杖……杖身缠着的，不是枯枝，是指骨。"
+        },
+        {
+          "id": "hs_enter_altar_3d",
+          "label": "前往破败祭坛",
+          "icon": "pin",
+          "x": 76,
+          "y": 70,
+          "isPrimary": true,
+          "requiredItem": "brass_lantern",
+          "lockedHint": "回廊深处一片死黑，先取走石台上的古铜提灯。",
+          "nextNode": "node_02_altar_explore"
         }
       ],
       "preloadNext": [
@@ -121,103 +142,107 @@
       ]
     },
     "node_02_altar_explore": {
-      "bgmTrack": "explore",
       "type": "interactive_video",
       "title": "近距检视 · 破败祭坛",
+      "bgmTrack": "explore",
       "missionTitle": "第一章 · 祭坛寻踪",
-      "missionObjective": "先翻检香灰中的徽章查明真相，再拔出祭坛断剑",
+      "missionObjective": "借提灯光芒查探香灰与断剑，拼出三年前那一夜的真相。",
       "videoSrc": "/videos/altar_closeup_loop.mp4",
       "loop": true,
       "hotspots": [
         {
           "id": "hs_ash_medallion",
-          "icon": "question",
-          "x": 26,
-          "y": 63,
           "label": "翻检香灰中的徽章",
-          "grantItem": "ash_medallion",
-          "sanityDelta": -10,
-          "currencyDelta": 1200,
-          "wantedDelta": 1,
+          "icon": "question",
+          "x": 28,
+          "y": 62,
           "isPrimary": true,
+          "once": true,
+          "truthDelta": 1,
+          "flameDelta": -10,
+          "grantItem": "ash_medallion",
           "inspectItem": "ash_medallion",
           "afterInspectNode": "node_02a_clue_revelation"
         },
         {
-          "id": "hs_broken_sword",
-          "icon": "pin",
-          "x": 50,
-          "y": 42,
-          "label": "拔出祭坛上的符文断剑",
-          "grantItem": "rune_sword",
-          "completeMission": "触剑惊动 · 大祭司阻拦",
-          "wantedDelta": 2,
-          "currencyDelta": 5000,
-          "nextNode": "node_02c_sword_pull_intercept",
+          "id": "hs_inspect_rune_sword",
+          "label": "提灯照视断剑内侧",
+          "icon": "inspect",
+          "x": 72,
+          "y": 36,
           "isPrimary": true,
-          "requiredItem": "ash_medallion",
-          "lockedHint": "先翻检左侧香灰中的徽章，查明失踪线索"
+          "once": true,
+          "requiredItem": "brass_lantern",
+          "truthDelta": 1,
+          "flameDelta": -10,
+          "setFlag": "saw_sword_inscription",
+          "inspectItem": "rune_sword",
+          "osText": "别拔……十三。她早就知道，我会找到这里。"
         },
         {
-          "id": "hs_inspect_rune_sword",
-          "icon": "inspect",
-          "x": 64,
-          "y": 48,
-          "label": "360° 检视符文断剑",
-          "inspectItem": "rune_sword"
+          "id": "hs_broken_sword",
+          "label": "触碰祭坛断剑",
+          "icon": "pin",
+          "x": 72,
+          "y": 62,
+          "isPrimary": true,
+          "requiredItem": "ash_medallion",
+          "requiredFlag": "saw_sword_inscription",
+          "lockedHint": "先翻检香灰中的徽章，并借提灯看清断剑上的刻痕。",
+          "nextNode": "node_02c_sword_touch_intercept"
         },
         {
           "id": "hs_back_to_hub",
-          "icon": "inspect",
-          "x": 12,
-          "y": 84,
           "label": "返回守夜人广场",
+          "icon": "pin",
+          "x": 86,
+          "y": 86,
           "nextNode": "node_02_sanctuary_hub"
         }
       ],
       "preloadNext": [
         "node_02a_clue_revelation",
-        "node_02c_sword_pull_intercept"
+        "node_02c_sword_touch_intercept",
+        "node_02_sanctuary_hub"
       ]
     },
     "node_02a_clue_revelation": {
-      "bgmTrack": "explore",
       "type": "video",
-      "title": "编号十三 · 失踪的真相",
+      "title": "十三号的徽章",
+      "bgmTrack": "explore",
       "videoSrc": "/videos/clue_oath_revelation.mp4",
       "subtitles": [
         {
-          "start": 0.45,
-          "end": 3.85,
-          "text": "守夜人：徽章刻着十三，我姐姐的编号。"
+          "start": 0.8,
+          "end": 3.6,
+          "text": "守夜人：十三。这是姐姐的徽章。"
         },
         {
-          "start": 4.45,
-          "end": 9.15,
-          "text": "守夜人：她没死，就在这门后。"
+          "start": 4.4,
+          "end": 8.6,
+          "text": "守夜人：香灰还是新的。今年，有人来过这里。"
         }
       ],
       "preloadNext": [
-        "node_02_altar_explore",
-        "node_02c_sword_pull_intercept"
+        "node_02_altar_explore"
       ],
       "nextNode": "node_02_altar_explore"
     },
-    "node_02c_sword_pull_intercept": {
-      "bgmTrack": "confrontation",
+    "node_02c_sword_touch_intercept": {
       "type": "video",
-      "title": "触剑惊动 · 大祭司阻拦",
+      "title": "触剑惊动",
+      "bgmTrack": "confrontation",
       "videoSrc": "/videos/sword_pull_intercept.mp4",
       "subtitles": [
         {
-          "start": 5.10,
-          "end": 8.25,
-          "text": "守墓大祭司：住手！拔出断剑，深渊将启。"
+          "start": 4.2,
+          "end": 7.6,
+          "text": "守墓大祭司：住手！那不是剑，是一把锁。"
         },
         {
-          "start": 8.45,
-          "end": 10.00,
-          "text": "守夜人：这把剑今夜我必拔。"
+          "start": 8.0,
+          "end": 9.6,
+          "text": "守夜人：锁着什么？"
         }
       ],
       "preloadNext": [
@@ -226,155 +251,251 @@
       "nextNode": "node_02b_priest_confrontation"
     },
     "node_02b_priest_confrontation": {
-      "bgmTrack": "confrontation",
       "type": "video",
-      "title": "余烬审问 · 守墓大祭司的对峙",
+      "title": "余烬审问",
+      "bgmTrack": "confrontation",
       "videoSrc": "/videos/priest_confrontation.mp4",
       "subtitles": [
         {
-          "start": 0.2,
-          "end": 5.65,
-          "text": "守墓大祭司：守夜人……拔出那把剑，深渊的火就会吞没整座圣堂。"
+          "start": 0.4,
+          "end": 3.6,
+          "text": "守墓大祭司：你的提灯，火苗一直在偏，对吗？"
         },
         {
-          "start": 6.15,
-          "end": 9.85,
-          "text": "守夜人：如果连余火都熄灭了，圣堂又何必存在？"
+          "start": 4.0,
+          "end": 5.8,
+          "text": "守夜人：往暗门的方向。"
+        },
+        {
+          "start": 6.2,
+          "end": 9.6,
+          "text": "守墓大祭司：因为灯芯还活着。她没有燃尽。"
         }
       ],
       "preloadNext": [
-        "node_02d_priest_secret_truth"
+        "node_02d_secret_truth_1"
       ],
-      "nextNode": "node_02d_priest_secret_truth"
+      "nextNode": "node_02d_secret_truth_1"
     },
-    "node_02d_priest_secret_truth": {
-      "bgmTrack": "confrontation",
+    "node_02d_secret_truth_1": {
       "type": "video",
-      "title": "禁忌真相 · 门后的守夜人",
+      "title": "断剑之锁",
+      "bgmTrack": "confrontation",
       "videoSrc": "/videos/priest_secret_truth.mp4",
       "subtitles": [
         {
-          "start": 0.431,
-          "end": 6.0,
-          "text": "守墓大祭司：底下封的不是怪物，是上一任守夜人！"
+          "start": 0.4,
+          "end": 4.8,
+          "text": "守墓大祭司：灯尽人亡，才有下一任。三年前，她本该燃尽。"
         },
         {
-          "start": 7.239,
-          "end": 9.727,
-          "text": "守夜人：我知道，是我姐姐。"
+          "start": 5.2,
+          "end": 9.6,
+          "text": "守墓大祭司：她折断剑，把自己钉在门后，替你扛下了这盏灯。"
         }
       ],
       "preloadNext": [
-        "node_03_secret_door_video",
-        "node_05_retreat_ending"
+        "node_02e_secret_truth_2"
+      ],
+      "nextNode": "node_02e_secret_truth_2"
+    },
+    "node_02e_secret_truth_2": {
+      "type": "video",
+      "title": "遗言两难",
+      "bgmTrack": "confrontation",
+      "videoSrc": "/videos/priest_secret_truth.mp4",
+      "subtitles": [
+        {
+          "start": 0.4,
+          "end": 3.6,
+          "text": "守墓大祭司：拔剑，锁就松了。她醒，门也醒。"
+        },
+        {
+          "start": 4.0,
+          "end": 5.8,
+          "text": "守夜人：她在剑上刻了“别拔”。"
+        },
+        {
+          "start": 6.2,
+          "end": 9.6,
+          "text": "守墓大祭司：因为她宁可困在门后，也不愿你站到她的位置。"
+        }
+      ],
+      "preloadNext": [
+        "node_03a_pull_sword",
+        "node_03b_accept_staff",
+        "node_03c_lamp_exchange"
       ],
       "choices": [
         {
           "id": "defy_priest_pull_sword",
-          "label": "无视禁忌，强行拔出符文断剑",
-          "nextNode": "node_03_secret_door_video"
+          "label": "无视遗言，强行拔出断剑",
+          "stanceDelta": 2,
+          "flameDelta": -15,
+          "grantItem": "rune_sword",
+          "setRoute": "A",
+          "nextNode": "node_03a_pull_sword"
         },
         {
-          "id": "heed_priest_retreat",
-          "label": "相信大祭司，转身撤离圣堂",
-          "nextNode": "node_05_retreat_ending"
+          "id": "accept_priest_staff",
+          "label": "接过权杖，成为第十四任守夜人",
+          "stanceDelta": -2,
+          "grantItem": "censer_staff",
+          "setRoute": "B",
+          "nextNode": "node_03b_accept_staff"
+        },
+        {
+          "id": "exchange_lantern",
+          "label": "将提灯放上祭坛：让我来换她",
+          "requiredTruth": 3,
+          "lockedHint": "你还漏掉了广场上的一处线索（守夜人名录墙）",
+          "stanceDelta": 1,
+          "removeItem": "brass_lantern",
+          "setRoute": "C",
+          "nextNode": "node_03c_lamp_exchange"
         }
       ]
     },
-    "node_03_secret_door_video": {
-      "bgmTrack": "abyss",
+    "node_03a_pull_sword": {
       "type": "video",
-      "title": "暗门苏醒",
+      "title": "拔剑启门",
+      "bgmTrack": "abyss",
       "videoSrc": "/videos/secret_door_awakening.mp4",
       "subtitles": [
         {
-          "start": 3.85,
-          "end": 5.05,
+          "start": 2.8,
+          "end": 4.4,
           "text": "守夜人：封印松动了——"
         },
         {
-          "start": 5.60,
-          "end": 9.95,
-          "text": "守夜人：断剑离石，沉没之门终将苏醒。"
+          "start": 5.0,
+          "end": 7.2,
+          "text": "十三号：我写了……别拔。"
+        },
+        {
+          "start": 7.6,
+          "end": 9.6,
+          "text": "守夜人：我读到了。我还是来了。"
         }
       ],
       "preloadNext": [
-        "node_04_below_ending",
-        "node_05_retreat_ending"
+        "node_04a_sister_hook"
       ],
-      "choices": [
-        {
-          "id": "use_ash_medallion",
-          "label": "把灰烬徽章嵌入暗门，踏入地底深渊",
-          "nextNode": "node_04_below_ending",
-          "requiredItem": "ash_medallion"
-        },
-        {
-          "id": "retreat_with_sword",
-          "label": "封存徽章，带走断剑离开圣堂",
-          "nextNode": "node_05_retreat_ending"
-        }
-      ]
+      "nextNode": "node_04a_sister_hook"
     },
-    "node_04_below_ending": {
-      "bgmTrack": "abyss",
+    "node_04a_sister_hook": {
       "type": "video",
-      "title": "踏入深渊",
-      "videoSrc": "/videos/below_ending.mp4",
-      "subtitles": [
-        {
-          "start": 0.80,
-          "end": 4.65,
-          "text": "守夜人：灰烬未熄，圣堂深处的余火仍在等待。"
-        },
-        {
-          "start": 5.10,
-          "end": 9.90,
-          "text": "守夜人：这一次，由守夜人亲自踏入深渊。"
-        }
-      ],
-      "nextNode": "node_04b_abyss_hook",
-      "preloadNext": [
-        "node_04b_abyss_hook"
-      ]
-    },
-    "node_04b_abyss_hook": {
+      "title": "第一章 · 完（A 线 · 门内）",
       "bgmTrack": "abyss",
-      "type": "video",
-      "title": "第一章完 · 地底余火",
       "videoSrc": "/videos/abyss_cliffhanger_hook.mp4",
       "subtitles": [
         {
-          "start": 2.655,
-          "end": 4.772,
-          "text": "守夜人：那盏灯三年前就该灭了。"
+          "start": 1.2,
+          "end": 3.8,
+          "text": "守夜人：那盏灯，三年前就该灭了。"
         },
         {
-          "start": 7.354,
-          "end": 8.878,
-          "text": "守夜人：谁在下面提着它？"
+          "start": 4.4,
+          "end": 7.8,
+          "text": "十三号：它没灭。我身后那个人，一直替我提着。"
+        },
+        {
+          "start": 8.2,
+          "end": 9.4,
+          "text": "守夜人：……谁？"
         }
       ],
-      "preloadNext": []
+      "preloadNext": [],
+      "subtitle": "章末钩子 · 门后的灯"
     },
-    "node_05_retreat_ending": {
-      "bgmTrack": "abyss",
+    "node_03b_accept_staff": {
       "type": "video",
-      "title": "结局 · 带走断剑的人",
+      "title": "接任仪式",
+      "bgmTrack": "confrontation",
       "videoSrc": "/videos/retreat_ending.mp4",
       "subtitles": [
         {
-          "start": 1.5,
-          "end": 4.25,
-          "text": "守夜人：有些门，不该在今夜被推开。"
+          "start": 0.8,
+          "end": 3.8,
+          "text": "守墓大祭司：今夜起，你是第十四任守夜人。"
         },
         {
-          "start": 5.1,
-          "end": 9.75,
-          "text": "守夜人：带着断剑离开，至少今夜，圣堂归于沉寂。"
+          "start": 4.4,
+          "end": 7.2,
+          "text": "守夜人：我要每夜在门前，和她说话。"
+        },
+        {
+          "start": 7.6,
+          "end": 9.6,
+          "text": "守墓大祭司：可以。她每夜都会回答你。"
         }
       ],
-      "preloadNext": []
+      "preloadNext": [
+        "node_04b_fourteen_badge"
+      ],
+      "nextNode": "node_04b_fourteen_badge"
+    },
+    "node_04b_fourteen_badge": {
+      "type": "video",
+      "title": "第一章 · 完（B 线 · 门外）",
+      "bgmTrack": "abyss",
+      "videoSrc": "/videos/retreat_ending.mp4",
+      "subtitles": [
+        {
+          "start": 2.4,
+          "end": 5.4,
+          "text": "守夜人：这枚徽章……三年前就铸好了。"
+        },
+        {
+          "start": 6.2,
+          "end": 9.4,
+          "text": "守墓大祭司：灯，从来都是替你备好的。"
+        }
+      ],
+      "preloadNext": [],
+      "subtitle": "章末钩子 · 十四号徽章"
+    },
+    "node_03c_lamp_exchange": {
+      "type": "video",
+      "title": "以灯换剑",
+      "bgmTrack": "abyss",
+      "videoSrc": "/videos/below_ending.mp4",
+      "subtitles": [
+        {
+          "start": 1.2,
+          "end": 3.4,
+          "text": "守夜人：灯芯换人，不必拔剑。"
+        },
+        {
+          "start": 4.0,
+          "end": 6.2,
+          "text": "守墓大祭司：你知道这意味着什么？"
+        },
+        {
+          "start": 6.8,
+          "end": 9.5,
+          "text": "守夜人：知道。这一次，换我替她守夜。"
+        }
+      ],
+      "preloadNext": [
+        "node_04c_turn"
+      ],
+      "nextNode": "node_04c_turn"
+    },
+    "node_04c_turn": {
+      "type": "video",
+      "title": "第一章 · 完（C 线 · 姐姐视角开启）",
+      "bgmTrack": "abyss",
+      "videoSrc": "/videos/below_ending.mp4",
+      "subtitles": [
+        {
+          "start": 5.8,
+          "end": 8.8,
+          "text": "十三号：……你怎么，还是来了。"
+        }
+      ],
+      "preloadNext": [],
+      "subtitle": "章末钩子 · 视角翻转"
     }
   }
 }

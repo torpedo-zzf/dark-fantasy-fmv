@@ -8,19 +8,27 @@ import {
   ScrollText,
   Shirt,
   Sparkles,
-  Star,
   Volume2,
   VolumeX,
 } from 'lucide-react';
 import type { EnginePhase, InventoryItem } from '../core/types';
+import { CH1_TRUTH_TOTAL, describeStance, displayTruth } from './storyMetrics';
+
+/** 灯火低于此比例时，屏幕边缘的冷暗晕影开始浮现 */
+const FLAME_DIM_THRESHOLD = 50;
+/** 灯火低于此比例时，提灯读数进入「将熄」告警态 */
+const FLAME_CRITICAL_THRESHOLD = 25;
 
 interface DarkFantasyHUDProps {
   title: string;
   phase: EnginePhase;
-  sanity: number;
-  maxSanity: number;
-  wantedLevel: number;
-  currency: number;
+  /** 灯火（0..maxFlame）：与引擎的 `sanity` 同源同步，HUD 只认灯火 */
+  flame: number;
+  maxFlame: number;
+  /** 真相碎片（第一章共 CH1_TRUTH_TOTAL 枚） */
+  truth: number;
+  /** 立场倾向（-3..3，负 = 守封，正 = 救人） */
+  stance: number;
   activeMission: { title: string; objective: string } | null;
   hasWardrobe: boolean;
   wardrobeOpen: boolean;
@@ -37,13 +45,39 @@ interface DarkFantasyHUDProps {
   onOpenMenu: () => void;
 }
 
+/**
+ * 灯火将熄的压迫感：灯火 ≤ 50 时屏幕边缘浮现冷暗晕影，越接近归零越浓。
+ *
+ * 独立于 HUD 渲染（过场播片时 HUD 整体隐藏，但晕影必须跨镜头延续），
+ * 只驱动 `opacity`（纯合成器属性），`pointer-events: none` 不拦截任何交互。
+ */
+export const FlameVignette: React.FC<{ flame: number; maxFlame: number }> = ({
+  flame,
+  maxFlame,
+}) => {
+  const pct = maxFlame > 0 ? (flame / maxFlame) * 100 : 0;
+  const dim =
+    pct >= FLAME_DIM_THRESHOLD
+      ? 0
+      : Math.min(1, (FLAME_DIM_THRESHOLD - pct) / FLAME_DIM_THRESHOLD);
+
+  return (
+    <div
+      className="df-flame-vignette"
+      data-dim={dim.toFixed(2)}
+      style={{ opacity: dim }}
+      aria-hidden="true"
+    />
+  );
+};
+
 export const DarkFantasyHUD: React.FC<DarkFantasyHUDProps> = ({
   title,
   phase,
-  sanity,
-  maxSanity,
-  wantedLevel,
-  currency,
+  flame,
+  maxFlame,
+  truth,
+  stance,
   activeMission,
   hasWardrobe,
   wardrobeOpen,
@@ -65,10 +99,15 @@ export const DarkFantasyHUD: React.FC<DarkFantasyHUDProps> = ({
     return () => window.clearTimeout(timer);
   }, [notification, onClearNotification]);
 
-  const sanityPct = Math.max(0, Math.min(100, (sanity / maxSanity) * 100));
-  const sanityState =
-    sanityPct <= 35 ? 'is-critical' : sanityPct <= 65 ? 'is-unsteady' : '';
-  const formattedCurrency = `$${String(Math.max(0, Math.floor(currency))).padStart(8, '0')}`;
+  const flamePct = Math.max(0, Math.min(100, (flame / maxFlame) * 100));
+  const flameState =
+    flamePct <= FLAME_CRITICAL_THRESHOLD
+      ? 'is-critical'
+      : flamePct <= FLAME_DIM_THRESHOLD
+      ? 'is-dimming'
+      : '';
+  const truthShown = displayTruth(truth);
+  const stanceInfo = describeStance(stance);
 
   return (
     <div className="df-hud" aria-label="游戏界面">
@@ -80,7 +119,7 @@ export const DarkFantasyHUD: React.FC<DarkFantasyHUDProps> = ({
               <Compass size={13} />
               <span>
                 {phase === 'interactive_video'
-                  ? 'INTERACTIVE CINEMA · ROUTE B'
+                  ? 'INTERACTIVE CINEMA · 互动影游'
                   : phase === 'explore_3d'
                   ? 'SANCTUARY EXPLORATION · 3D'
                   : phase === 'transition'
@@ -91,7 +130,7 @@ export const DarkFantasyHUD: React.FC<DarkFantasyHUDProps> = ({
             <h1 className="df-chapter-title">{title}</h1>
           </div>
 
-          {/* GTA-style Mission Objective Card —— 交互场景中与主线呼吸高亮配套：看目标 → 点高亮 */}
+          {/* 当前目标卡 —— 交互场景中与主线呼吸高亮配套：看目标 → 点高亮 */}
           {activeMission && !wardrobeOpen && (
             <div
               className={`df-mission-card ${
@@ -109,37 +148,56 @@ export const DarkFantasyHUD: React.FC<DarkFantasyHUDProps> = ({
         </div>
 
         <div className="df-hud-top-right-stack">
-          {/* GTA-style Currency + 5-Star Alert / Wanted Rating */}
-          <div className="df-gta-status">
-            <div className="df-currency-readout">{formattedCurrency}</div>
+          {/* 调查进度：真相碎片 + 立场倾向（通缉度与货币已冻结移除） */}
+          <div className="df-etched-panel df-vow-readout">
             <div
-              className={`df-wanted-stars ${wantedLevel >= 3 ? 'is-high' : ''}`}
-              aria-label={`警戒星级 ${wantedLevel}/5`}
+              className="df-vow-cell"
+              aria-label={`真相碎片 ${truthShown} / ${CH1_TRUTH_TOTAL}`}
             >
-              {[1, 2, 3, 4, 5].map((starIdx) => (
-                <Star
-                  key={starIdx}
-                  size={15}
-                  className={starIdx <= wantedLevel ? 'is-lit' : ''}
-                  fill={starIdx <= wantedLevel ? 'currentColor' : 'none'}
-                />
-              ))}
+              <span className="df-vow-label">真相</span>
+              <strong className="df-vow-value">
+                {truthShown}/{CH1_TRUTH_TOTAL}
+              </strong>
+              <span className="df-vow-pips" aria-hidden="true">
+                {Array.from({ length: CH1_TRUTH_TOTAL }, (_, idx) => (
+                  <i key={idx} className={idx < truthShown ? 'is-lit' : ''} />
+                ))}
+              </span>
+            </div>
+            <span className="df-vow-divider" aria-hidden="true" />
+            <div
+              className="df-vow-cell"
+              aria-label={`立场倾向 ${stanceInfo.label} ${stanceInfo.value}`}
+            >
+              <span className="df-vow-label">立场</span>
+              <strong className={`df-vow-value is-${stanceInfo.tone}`}>
+                {stanceInfo.label} {stanceInfo.value}
+              </strong>
             </div>
           </div>
 
           <div className="df-hud-top-right">
-            <div className={`df-etched-panel df-sanity-gauge ${sanityState}`}>
-              <div className="df-sanity-label">
+            <div
+              className={`df-etched-panel df-flame-gauge ${flameState}`}
+              role="meter"
+              aria-label="灯火"
+              aria-valuenow={flame}
+              aria-valuemin={0}
+              aria-valuemax={maxFlame}
+            >
+              <div className="df-flame-label">
                 <Flame size={13} />
-                <span>理智 SAN</span>
+                <span>
+                  灯火 <span className="df-flame-label-en">FLAME</span>
+                </span>
                 <strong>
-                  {sanity}/{maxSanity}
+                  {flame}/{maxFlame}
                 </strong>
               </div>
-              <div className="df-sanity-bar">
+              <div className="df-flame-bar">
                 <div
-                  className="df-sanity-fill"
-                  style={{ width: `${sanityPct}%` }}
+                  className="df-flame-fill"
+                  style={{ width: `${flamePct}%` }}
                 />
               </div>
             </div>
@@ -149,6 +207,7 @@ export const DarkFantasyHUD: React.FC<DarkFantasyHUDProps> = ({
                 type="button"
                 className={`df-etched-icon-btn ${wardrobeOpen ? 'is-active' : ''}`}
                 title="打开/关闭行装衣柜"
+                aria-label="打开/关闭行装衣柜"
                 onClick={onToggleWardrobe}
               >
                 <Shirt size={15} />
@@ -158,6 +217,7 @@ export const DarkFantasyHUD: React.FC<DarkFantasyHUDProps> = ({
               type="button"
               className="df-etched-icon-btn"
               title={audioMuted ? '开启圣堂环境音' : '静音圣堂环境音'}
+              aria-label={audioMuted ? '开启圣堂环境音' : '静音圣堂环境音'}
               onClick={onToggleAudio}
             >
               {audioMuted ? <VolumeX size={15} /> : <Volume2 size={15} />}
@@ -166,6 +226,7 @@ export const DarkFantasyHUD: React.FC<DarkFantasyHUDProps> = ({
               type="button"
               className="df-etched-icon-btn"
               title="保存当前进度"
+              aria-label="保存当前进度"
               onClick={onSave}
             >
               <Save size={15} />
@@ -174,6 +235,7 @@ export const DarkFantasyHUD: React.FC<DarkFantasyHUDProps> = ({
               type="button"
               className="df-etched-icon-btn"
               title="重新开始旅程"
+              aria-label="重新开始旅程"
               onClick={onRestart}
             >
               <RotateCcw size={15} />
@@ -199,55 +261,9 @@ export const DarkFantasyHUD: React.FC<DarkFantasyHUDProps> = ({
         </div>
       )}
 
-      {/* Bottom Bar: Stylized Radar Minimap + Reliquary Inventory */}
+      {/* Bottom Bar: Reliquary Inventory */}
       <div className="df-hud-bottom">
         <div className="df-hud-bottom-left">
-          {/* GTA-style Circular Radar Minimap */}
-          {phase === 'interactive_video' && !wardrobeOpen && (
-            <div className="df-radar-wrap" aria-hidden="true">
-              <div className="df-radar-circle">
-                <svg viewBox="0 0 100 100" className="df-radar-svg">
-                  <circle cx="50" cy="50" r="48" fill="#12161f" />
-                  <path
-                    d="M15 28 L85 20 M20 62 L88 54 M44 8 L58 92 M28 84 L74 16"
-                    stroke="rgba(165, 178, 198, 0.28)"
-                    strokeWidth="4"
-                    fill="none"
-                  />
-                  {/* Mission GPS Route */}
-                  <path
-                    d="M50 56 L58 36 L78 44"
-                    stroke="#f2c14e"
-                    strokeWidth="4"
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                    fill="none"
-                  />
-                  <circle cx="78" cy="44" r="4" fill="#e5484d" />
-                  {/* Player Arrow */}
-                  <polygon points="50,48 44,62 50,58 56,62" fill="#ffffff" />
-                </svg>
-                <span className="df-radar-north">N</span>
-              </div>
-              <div className="df-radar-bars">
-                <div className="df-rbar">
-                  <span style={{ width: '92%', background: '#46c26b' }} />
-                </div>
-                <div className="df-rbar">
-                  <span style={{ width: `${sanityPct}%`, background: '#4b9ce2' }} />
-                </div>
-                <div className="df-rbar">
-                  <span
-                    style={{
-                      width: `${Math.min(100, 35 + wantedLevel * 13)}%`,
-                      background: '#f2b749',
-                    }}
-                  />
-                </div>
-              </div>
-            </div>
-          )}
-
           <div className="df-etched-panel df-inventory-bar">
             <span className="df-inventory-heading">圣物与线索</span>
             {inventory.length === 0 ? (

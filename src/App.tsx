@@ -6,8 +6,14 @@ import { AtmosphereOverlay } from './scene/AtmosphereOverlay';
 import { DarkFantasyStage } from './scene/DarkFantasyStage';
 import { DissolveOverlay } from './scene/DissolveOverlay';
 import { ItemInspector3D } from './scene/ItemInspector3D';
-import { DarkFantasyHUD } from './ui/DarkFantasyHUD';
-import { EndingScreen } from './ui/EndingScreen';
+import { DarkFantasyHUD, FlameVignette } from './ui/DarkFantasyHUD';
+import {
+  EndingScreen,
+  normalizeEndingList,
+  readUnlockedEndings,
+  resolveEndingId,
+  writeUnlockedEndings,
+} from './ui/EndingScreen';
 import {
   HOTSPOT_ZOOM_SCALE,
   InteractiveVideoStage,
@@ -31,6 +37,9 @@ interface BridgeFrame {
   fromScale: number;
 }
 
+const sameList = (a: readonly unknown[], b: readonly unknown[]): boolean =>
+  a.length === b.length && a.every((item, idx) => item === b[idx]);
+
 /** 新视频首帧迟迟未就绪时的兜底揭开时间 */
 const BRIDGE_SAFETY_MS = 650;
 /** 尾帧叠化时长（0.65s） */
@@ -48,8 +57,11 @@ export default function App() {
     inventory,
     sanity,
     maxSanity,
-    wantedLevel,
-    currency,
+    flame,
+    truth,
+    stance,
+    triggeredHotspots,
+    flags,
     activeMission,
     missionBanner,
     activeOutfitId,
@@ -90,15 +102,9 @@ export default function App() {
   const [audioMuted, setAudioMuted] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
   const [menuTab, setMenuTab] = useState<SystemMenuTab>('saves');
-  const [unlockedEndings, setUnlockedEndings] = useState<string[]>(() => {
-    try {
-      const raw = localStorage.getItem('df_ch1_unlocked_endings');
-      const parsed = raw ? JSON.parse(raw) : [];
-      return Array.isArray(parsed) ? parsed : [];
-    } catch {
-      return [];
-    }
-  });
+  const [unlockedEndings, setUnlockedEndings] = useState<string[]>(
+    readUnlockedEndings
+  );
 
   // 尾帧衔接（零黑屏）：bridgeFrame 覆盖新视频 → 首帧就绪后 0.65s 叠化揭开
   const [bridgeFrame, setBridgeFrame] = useState<BridgeFrame | null>(null);
@@ -117,21 +123,21 @@ export default function App() {
   const closeMenu = useCallback(() => setMenuOpen(false), []);
   const toggleAudio = useCallback(() => setAudioMuted((prev) => !prev), []);
 
+  /** 灯火归零坏结局标志（E4）：与玩家归零时所在的节点无关 */
+  const flameExtinguished = flags.flame_extinguished === true;
+  const endingId = resolveEndingId(currentNodeId, flameExtinguished);
+
   // Record reached Chapter 1 endings for the ending gallery
+  // （写入前过滤旧版废弃结局 ID：归一后的列表再回写 localStorage）
   useEffect(() => {
-    if (phase === 'ending' && currentNodeId) {
-      setUnlockedEndings((prev) => {
-        if (prev.includes(currentNodeId)) return prev;
-        const next = [...prev, currentNodeId];
-        try {
-          localStorage.setItem('df_ch1_unlocked_endings', JSON.stringify(next));
-        } catch {
-          // ignore storage quota errors
-        }
-        return next;
-      });
-    }
-  }, [phase, currentNodeId]);
+    if (phase !== 'ending' || !endingId) return;
+    setUnlockedEndings((prev) => {
+      const next = normalizeEndingList([...prev, endingId]);
+      if (sameList(prev, next)) return prev;
+      writeUnlockedEndings(next);
+      return next;
+    });
+  }, [phase, endingId]);
 
   // Esc：优先关闭 3D 检视器 → 其次关闭系统菜单 / 行装衣柜 → 否则呼出系统菜单
   useEffect(() => {
@@ -246,8 +252,7 @@ export default function App() {
 
   /**
    * 尾帧叠化：只驱动 `opacity` + `transform`（纯合成器属性，Web Animations 在合成线程执行）。
-   * 刻意不走 `index.css` 的 `.is-dissolving` 关键帧——其中仍带 `filter: blur()`，
-   * 整屏滤镜动画会让转场在主线程 / 合成线程上掉帧。
+   * 刻意不走 CSS 关键帧里的 `filter: blur()`——整屏滤镜动画会让转场在主线程 / 合成线程上掉帧。
    */
   useEffect(() => {
     if (!bridgeDissolving) return;
@@ -417,8 +422,11 @@ export default function App() {
         endingNodeId={currentNodeId}
         endingTitle={currentNode?.title}
         unlockedEndings={unlockedEndings}
-        sanity={sanity}
-        maxSanity={maxSanity}
+        flame={flame}
+        maxFlame={maxSanity}
+        truth={truth}
+        stance={stance}
+        flameExtinguished={flameExtinguished}
         inventory={inventory}
         getItemInfo={getItemInfo}
         onRestart={startNewGame}
@@ -443,6 +451,9 @@ export default function App() {
               node={currentNode}
               activeOutfitId={activeOutfitId}
               inventory={inventory}
+              truth={truth}
+              flags={flags}
+              triggeredHotspots={triggeredHotspots}
               wardrobeOpen={wardrobeOpen}
               audioMuted={audioMuted}
               videoVolume={videoVolume}
@@ -472,7 +483,9 @@ export default function App() {
             key={stageKey}
             nodeId={currentNodeId}
             node={currentNode}
-            sanity={sanity}
+            flame={flame}
+            truth={truth}
+            flags={flags}
             inventory={inventory}
             audioMuted={audioMuted}
             videoVolume={videoVolume}
@@ -543,15 +556,18 @@ export default function App() {
           />
         )}
 
+        {/* 灯火将熄的冷暗晕影：灯火 ≤ 50 时自屏幕边缘浮现，跨过场 / 互动场景持续存在 */}
+        <FlameVignette flame={flame} maxFlame={maxSanity} />
+
         {/* 3A Game HUD — auto-hidden during pure cinema cutscenes (`phase === 'video'`) */}
         {phase !== 'video' && (
           <DarkFantasyHUD
             title={currentNode.title}
             phase={phase}
-            sanity={sanity}
-            maxSanity={maxSanity}
-            wantedLevel={wantedLevel}
-            currency={currency}
+            flame={flame}
+            maxFlame={maxSanity}
+            truth={truth}
+            stance={stance}
             activeMission={activeMission}
             hasWardrobe={outfits.length > 0}
             wardrobeOpen={wardrobeOpen}

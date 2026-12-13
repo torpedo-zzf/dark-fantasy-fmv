@@ -37,6 +37,22 @@ interface ItemInspector3DProps {
   onOpenReliquary?: () => void;
 }
 
+/**
+ * 暗纹线索文案：把「」内的铭文 / 低语单独提亮（纯展示，不改动文案本身）。
+ * `clueHint` 来自 `storyGraph.json` 的 `items[id].clueHint`。
+ */
+function renderClueText(clueHint: string): React.ReactNode {
+  return clueHint
+    .split(/(「[^」]*」)/g)
+    .map((part, idx) =>
+      part.startsWith('「') && part.endsWith('」') ? (
+        <mark key={idx}>{part}</mark>
+      ) : (
+        <React.Fragment key={idx}>{part}</React.Fragment>
+      )
+    );
+}
+
 type Vec3Tuple = [number, number, number];
 
 interface LoadedRelic {
@@ -1578,6 +1594,19 @@ export const ItemInspector3D: React.FC<ItemInspector3DProps> = ({
           </div>
 
           <div className="df-inspector-lore">
+            {item.clueHint && (
+              <div
+                className="df-clue-card"
+                role="note"
+                aria-label="暗纹线索"
+                data-clue-item={item.id}
+              >
+                <div className="df-clue-card-tag">★ 暗纹线索</div>
+                <p className="df-clue-card-text">
+                  {renderClueText(item.clueHint)}
+                </p>
+              </div>
+            )}
             <p className="df-lore-desc">{item.description}</p>
             {item.lore && (
               <blockquote className="df-lore-quote">“{item.lore}”</blockquote>

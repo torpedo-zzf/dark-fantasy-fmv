@@ -25,6 +25,7 @@ export interface InventoryItem {
   description: string;
   modelSrc?: string;
   lore?: string;
+  clueHint?: string;
 }
 
 export interface VideoChoice {
@@ -34,6 +35,15 @@ export interface VideoChoice {
   requiredItem?: string;
   minSanity?: number;
   sanityDelta?: number;
+  requiredTruth?: number;
+  requiredFlag?: string;
+  lockedHint?: string;
+  flameDelta?: number;
+  stanceDelta?: number;
+  grantItem?: string;
+  removeItem?: string;
+  setFlag?: string;
+  setRoute?: 'A' | 'B' | 'C';
 }
 
 export interface SubtitleCue {
@@ -94,6 +104,15 @@ export interface VideoHotspot {
   requiredItem?: string;
   lockedHint?: string;
   sanityDelta?: number;
+  once?: boolean;
+  truthDelta?: number;
+  flameDelta?: number;
+  stanceDelta?: number;
+  requiredTruth?: number;
+  requiredFlag?: string;
+  setFlag?: string;
+  removeItem?: string;
+  osText?: string;
   wantedDelta?: number;
   currencyDelta?: number;
   openWardrobe?: boolean;
@@ -147,11 +166,16 @@ export interface SaveState {
   inventory: string[];
   sanity: number;
   maxSanity: number;
-  flags: Record<string, boolean>;
+  flags: Record<string, boolean | string>;
   timestamp: number;
   wantedLevel?: number;
   currency?: number;
   activeOutfitId?: string | null;
+  flame?: number;
+  truth?: number;
+  stance?: number;
+  route?: 'A' | 'B' | 'C' | null;
+  triggeredHotspots?: string[];
 }
 
 export interface SaveSlotSummary {
